@@ -1,11 +1,13 @@
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
+using Restaurant.Application.Common;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Common.Models;
 using Restaurant.Application.Features.Catalog;
 using Restaurant.Application.Features.Catalog.Products;
 using Restaurant.Domain.Entities;
 using Restaurant.Domain.Enums;
+using Restaurant.Infrastructure.Catalog;
 using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 
@@ -63,6 +65,60 @@ public sealed class ProductService : IProductService
                 return items;
             },
             cancellationToken);
+
+    public async Task<byte[]> BuildStockPdfAsync(bool includeInactive, CancellationToken cancellationToken = default)
+    {
+        var model = await BuildStockReportAsync(includeInactive, cancellationToken);
+        return QuestPdfProductStockDocument.BuildPdf(model);
+    }
+
+    internal async Task<ProductStockReportModel> BuildStockReportAsync(
+        bool includeInactive,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = ResolveTenantId();
+        var settings = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => new { s.TradeName, s.LegalName, s.StockControlMode, s.BarcodesEnabled })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (settings is null || settings.StockControlMode != StockControlMode.ProductUnits)
+            throw new InvalidOperationException(
+                "El stock de productos solo está disponible cuando el control de stock es unidades de producto.");
+
+        var products = await _db.Products.AsNoTracking()
+            .Include(p => p.ProductType)
+            .Where(p => p.TenantId == tenantId && (includeInactive || p.IsActive))
+            .ToListAsync(cancellationToken);
+
+        var lines = products
+            .OrderBy(p => p.ProductType.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(p => new ProductStockReportLine
+            {
+                Name = p.Name,
+                Category = p.ProductType.Name,
+                TypeLabel = TypeLabel(p.CompositionType, p.ComboOnly),
+                Barcode = string.IsNullOrWhiteSpace(p.Barcode) ? null : p.Barcode.Trim(),
+                StockQuantity = p.StockQuantity,
+                MinimumStockQuantity = p.MinimumStockQuantity,
+                IsLow = p.MinimumStockQuantity is { } minimum && p.StockQuantity <= minimum,
+                IsActive = p.IsActive,
+            })
+            .ToList();
+
+        var tenantName = !string.IsNullOrWhiteSpace(settings.TradeName)
+            ? settings.TradeName.Trim()
+            : settings.LegalName.Trim();
+
+        return new ProductStockReportModel
+        {
+            TenantName = tenantName,
+            GeneratedAtUtc = DateTime.UtcNow,
+            IncludeInactive = includeInactive,
+            IncludeBarcode = settings.BarcodesEnabled,
+            Lines = lines,
+        };
+    }
 
     public async Task<ProductMenuDto> GetMenuAsync(CancellationToken cancellationToken = default)
     {
@@ -140,6 +196,7 @@ public sealed class ProductService : IProductService
             IsActive = true,
             ComboOnly = NormalizeComboOnly(dto.CompositionType, dto.ComboOnly),
         };
+        await ApplyMinimumStockAsync(entity, dto.MinimumStockQuantity, cancellationToken);
         await ApplyPostedCostAsync(entity, dto.CostPrice, cancellationToken);
         await _products.AddAsync(entity, cancellationToken);
 
@@ -196,6 +253,7 @@ public sealed class ProductService : IProductService
         entity.IsActive = dto.IsActive;
         entity.ComboOnly = NormalizeComboOnly(dto.CompositionType, dto.ComboOnly);
         // Lunch-ticket pack/redeemable flags are managed only via Tiqueteras config.
+        await ApplyMinimumStockAsync(entity, dto.MinimumStockQuantity, cancellationToken);
         await ApplyPostedCostAsync(entity, dto.CostPrice, cancellationToken);
 
         if (compositionTypeChanged)
@@ -766,6 +824,18 @@ public sealed class ProductService : IProductService
         }
     }
 
+    private static string TypeLabel(EProductType type, bool comboOnly)
+    {
+        var label = type switch
+        {
+            EProductType.Resale => "Reventa",
+            EProductType.Bundle => "Combo fijo",
+            EProductType.ChoiceCombo => "Combo con opciones",
+            _ => "Preparado",
+        };
+        return comboOnly ? $"{label} · Solo en combo" : label;
+    }
+
     private Guid ResolveTenantId()
     {
         if (_tenantContext.TenantId is { } tenantId && tenantId != Guid.Empty)
@@ -898,6 +968,36 @@ public sealed class ProductService : IProductService
         IReadOnlyCollection<Guid> productIds,
         CancellationToken cancellationToken) =>
         ProductCostCalculator.GetCostPricesByProductIdsAsync(_db, productIds, cancellationToken);
+
+    private async Task ApplyMinimumStockAsync(
+        Product entity,
+        decimal? posted,
+        CancellationToken cancellationToken)
+    {
+        if (!await IsProductUnitsModeAsync(cancellationToken))
+            return;
+
+        if (posted is null)
+        {
+            entity.MinimumStockQuantity = null;
+            return;
+        }
+
+        if (posted < 0)
+            throw new InvalidOperationException("El stock mínimo no puede ser negativo.");
+
+        entity.MinimumStockQuantity = decimal.Round(posted.Value, 4, MidpointRounding.AwayFromZero);
+    }
+
+    private async Task<bool> IsProductUnitsModeAsync(CancellationToken cancellationToken)
+    {
+        var tenantId = ResolveTenantId();
+        var mode = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (StockControlMode?)s.StockControlMode)
+            .FirstOrDefaultAsync(cancellationToken);
+        return mode == StockControlMode.ProductUnits;
+    }
 
     private async Task ApplyPostedCostAsync(Product entity, decimal? postedCost, CancellationToken cancellationToken)
     {

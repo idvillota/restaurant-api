@@ -5,6 +5,7 @@ using Restaurant.Application.Features.Cashier;
 using Restaurant.Domain.Entities;
 using Restaurant.Domain.Enums;
 using Restaurant.Domain.Sales;
+using Restaurant.Infrastructure.Authorization;
 using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 
@@ -407,10 +408,41 @@ public sealed class CashierShiftService : ICashierShiftService
                 s.Status == CashierShiftStatus.Open,
             cancellationToken);
 
-        if (shift is null)
+        if (shift is not null)
+            return (shift.Id, userId);
+
+        if (!await CanChargeOnOpenShiftAsync(tenantId, userId, cancellationToken))
             throw new InvalidOperationException("Open a cashier shift before processing payments.");
 
-        return (shift.Id, userId);
+        var openShiftIds = await _db.CashierShifts.AsNoTracking()
+            .Where(s =>
+                s.TenantId == tenantId &&
+                s.BusinessDate == day.BusinessDate &&
+                s.Status == CashierShiftStatus.Open)
+            .Select(s => s.Id)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+
+        if (openShiftIds.Count == 1)
+            return (openShiftIds[0], userId);
+
+        if (openShiftIds.Count == 0)
+            throw new InvalidOperationException("Open a cashier shift before processing payments.");
+
+        throw new InvalidOperationException(
+            "Hay más de un turno abierto. El cobro solo es posible cuando hay un único turno.");
+    }
+
+    private async Task<bool> CanChargeOnOpenShiftAsync(
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var names = await _db.TenantUsers.AsNoTracking()
+            .Where(tu => tu.TenantId == tenantId && tu.UserId == userId && tu.IsActive)
+            .SelectMany(tu => tu.TenantUserRoles.Select(tur => tur.Role.Name))
+            .ToListAsync(cancellationToken);
+        return SystemRoles.CanChargeOnOpenShift(names);
     }
 
     private async Task<CashierShiftReportDto> CompleteCloseShiftAsync(

@@ -23,6 +23,9 @@ public sealed class ProductListItemDto
     public bool IsLunchTicketRedeemable { get; set; }
     /// <summary>Finished-goods units when tenant uses ProductUnits stock mode.</summary>
     public decimal StockQuantity { get; set; }
+
+    /// <summary>Low-stock warning level. Null means no warning. Only used in product-unit stock mode.</summary>
+    public decimal? MinimumStockQuantity { get; set; }
 }
 
 public sealed class ProductMenuDto

@@ -1,6 +1,8 @@
 using AutoMapper;
 using Moq;
+using Restaurant.Application.Common;
 using Restaurant.Application.Common.Interfaces;
+using Restaurant.Application.Common.Models;
 using Restaurant.Application.Features.Inventory.ProductProductions;
 using Restaurant.Application.Mapping;
 using Restaurant.Domain.Entities;
@@ -164,5 +166,78 @@ public sealed class ProductProductionDocumentServiceTests
 
         Assert.NotEqual(created.DocumentNumber, second.DocumentNumber);
         Assert.Matches(@"^PROD-\d{8}-\d{4}$", second.DocumentNumber);
+    }
+
+    [Fact]
+    public async Task ListAsync_filters_by_bogota_calendar_days_including_both_ends()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.Db.Users.Add(new User { Id = userId, Email = "chef@test.local", PasswordHash = "x" });
+        var day = new DateOnly(2026, 11, 28);
+        var start = ColombiaTime.StartOfDayUtc(day);
+        fx.Db.ProductProductionDocuments.AddRange(
+            Doc(fx.TenantId, userId, "early", start.AddMinutes(-30)),
+            Doc(fx.TenantId, userId, "morning", start.AddHours(8)),
+            Doc(fx.TenantId, userId, "late", start.AddDays(1).AddMinutes(-30)),
+            Doc(fx.TenantId, userId, "next", start.AddDays(1)));
+        await fx.Db.SaveChangesAsync();
+        var sut = CreateSut(fx, userId);
+
+        var both = await sut.ListAsync(Query("2026-11-28", "2026-11-28"));
+        Assert.Equal(["late", "morning"], both.Items.Select(i => i.DocumentNumber).ToArray());
+
+        var fromOnly = await sut.ListAsync(Query("2026-11-28", null));
+        Assert.Equal(["next", "late", "morning"], fromOnly.Items.Select(i => i.DocumentNumber).ToArray());
+
+        var toOnly = await sut.ListAsync(Query(null, "2026-11-28"));
+        Assert.Equal(["late", "morning", "early"], toOnly.Items.Select(i => i.DocumentNumber).ToArray());
+
+        var inverted = await sut.ListAsync(Query("2026-11-29", "2026-11-27"));
+        Assert.Empty(inverted.Items);
+    }
+
+    private static ProductProductionDocumentService CreateSut(TenantDbFixture fx, Guid userId)
+    {
+        var tenant = new Mock<ICurrentTenantContext>();
+        tenant.SetupGet(t => t.TenantId).Returns(fx.TenantId);
+        tenant.SetupGet(t => t.UserId).Returns(userId);
+        var mapper = new MapperConfiguration(cfg => cfg.AddProfile<ProductProductionDocumentMappingProfile>())
+            .CreateMapper();
+        return new ProductProductionDocumentService(
+            new Repository<ProductProductionDocument>(fx.Db),
+            new Repository<ProductProductionLine>(fx.Db),
+            new Repository<Product>(fx.Db),
+            tenant.Object,
+            new UnitOfWork(fx.Db),
+            mapper,
+            fx.Db);
+    }
+
+    private static ProductProductionDocument Doc(Guid tenantId, Guid userId, string number, DateTime occurredAtUtc) =>
+        new()
+        {
+            Id = Guid.NewGuid(),
+            TenantId = tenantId,
+            DocumentNumber = number,
+            CreatedByUserId = userId,
+            OccurredAtUtc = DateTime.SpecifyKind(occurredAtUtc, DateTimeKind.Utc),
+        };
+
+    private static ListQuery Query(string? from, string? to)
+    {
+        var filters = new Dictionary<string, string>();
+        if (from is not null)
+            filters["from"] = from;
+        if (to is not null)
+            filters["to"] = to;
+        return new ListQuery
+        {
+            Page = 1,
+            PageSize = 25,
+            SortBy = "occurredAtUtc",
+            SortDir = "desc",
+            Filters = filters,
+        };
     }
 }

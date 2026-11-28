@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Restaurant.Application.Common;
 using Restaurant.Application.Common.Models;
@@ -137,8 +138,23 @@ internal static class PagedEntityQueries
         if (q.FilterValue("documentNumber") is { } documentNumber)
             query = query.Where(d => EF.Functions.ILike(d.DocumentNumber, EfTextSearch.LikePattern(documentNumber)));
 
+        if (TryParseCalendarDate(q.FilterValue("from"), out var from))
+        {
+            var startUtc = ColombiaTime.StartOfDayUtc(from);
+            query = query.Where(d => d.OccurredAtUtc >= startUtc);
+        }
+
+        if (TryParseCalendarDate(q.FilterValue("to"), out var to))
+        {
+            var endExclusiveUtc = ColombiaTime.StartOfDayUtc(to.AddDays(1));
+            query = query.Where(d => d.OccurredAtUtc < endExclusiveUtc);
+        }
+
         return ApplyProductProductionDocumentSort(query, q);
     }
+
+    private static bool TryParseCalendarDate(string? value, out DateOnly date) =>
+        DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
 
     private static IQueryable<ProductProductionDocument> ApplyProductProductionDocumentSort(
         IQueryable<ProductProductionDocument> query,

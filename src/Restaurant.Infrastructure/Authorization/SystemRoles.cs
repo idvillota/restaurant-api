@@ -22,4 +22,12 @@ public static class SystemRoles
         roleNames.Any(name =>
             string.Equals(name, Administrator, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, Owner, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Administrator Gral. and the role labeled Administrator (Manager). Not Cashier or Waitress.
+    /// </summary>
+    public static bool CanChargeOnOpenShift(IEnumerable<string>? roleNames) =>
+        IsGeneralAdministrator(roleNames) ||
+        (roleNames is not null &&
+         roleNames.Any(name => string.Equals(name, Manager, StringComparison.OrdinalIgnoreCase)));
 }

@@ -28,6 +28,12 @@ public class Product : EntityBase, ITenantScoped
     /// </summary>
     public decimal StockQuantity { get; set; }
 
+    /// <summary>
+    /// Warn when <see cref="StockQuantity"/> is at or below this value.
+    /// Used only while stock control is product units. Null means no warning. Does not block a sale.
+    /// </summary>
+    public decimal? MinimumStockQuantity { get; set; }
+
     public bool IsActive { get; set; } = true;
 
     /// <summary>

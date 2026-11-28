@@ -7,6 +7,11 @@ namespace Restaurant.Application.Common.Interfaces;
 public interface IProductService
 {
     Task<PagedResult<ProductListItemDto>> ListAsync(ListQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Full finished-goods stock sheet. Refused unless the tenant tracks product units.
+    /// </summary>
+    Task<byte[]> BuildStockPdfAsync(bool includeInactive, CancellationToken cancellationToken = default);
     Task<ProductMenuDto> GetMenuAsync(CancellationToken cancellationToken = default);
     Task<ProductListItemDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
     Task<ProductListItemDto?> GetByBarcodeAsync(string barcode, CancellationToken cancellationToken = default);
