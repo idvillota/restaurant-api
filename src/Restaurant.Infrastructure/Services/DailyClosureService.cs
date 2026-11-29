@@ -30,6 +30,10 @@ public sealed class DailyClosureService : IDailyClosureService
         CancellationToken cancellationToken = default)
     {
         var tenantId = ResolveTenantId();
+        var showShiftName = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (bool?)s.CashierNameOnShiftEnabled)
+            .FirstOrDefaultAsync(cancellationToken) == true;
         return await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
     }
 
@@ -132,6 +136,11 @@ public sealed class DailyClosureService : IDailyClosureService
         DateOnly businessDate,
         CancellationToken cancellationToken)
     {
+        var showShiftName = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (bool?)s.CashierNameOnShiftEnabled)
+            .FirstOrDefaultAsync(cancellationToken) == true;
+
         var closureSummary = await _db.DailyClosures
             .AsNoTracking()
             .Where(c => c.TenantId == tenantId && c.BusinessDate == businessDate)
@@ -161,6 +170,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 s.Status,
                 s.CountedCash,
                 s.ExpectedCash,
+                s.CashierDisplayName,
                 CashierEmail = s.CashierUser.Email,
             })
             .ToListAsync(cancellationToken);
@@ -254,7 +264,11 @@ public sealed class DailyClosureService : IDailyClosureService
             return new DailyShiftRollupDto
             {
                 ShiftId = shift.Id,
-                CashierEmail = shift.CashierEmail,
+                CashierEmail = showShiftName
+                    ? string.IsNullOrWhiteSpace(shift.CashierDisplayName)
+                        ? shift.CashierEmail
+                        : shift.CashierDisplayName.Trim()
+                    : shift.CashierEmail,
                 OpenedAtUtc = shift.OpenedAtUtc,
                 ClosedAtUtc = shift.ClosedAtUtc,
                 Status = shift.Status,

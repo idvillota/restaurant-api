@@ -12,6 +12,7 @@ public class CashierShift : EntityBase, ITenantScoped
     public DateTime OpenedAtUtc { get; set; }
     public DateTime? ClosedAtUtc { get; set; }
     public decimal OpeningFloat { get; set; }
+    public string? CashierDisplayName { get; set; }
     public decimal? ExpectedCash { get; set; }
     public decimal? CountedCash { get; set; }
     public string? ClosingNotes { get; set; }

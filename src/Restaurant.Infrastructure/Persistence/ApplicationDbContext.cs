@@ -450,6 +450,7 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.HasOne(x => x.CashierUser).WithMany().HasForeignKey(x => x.CashierUserId);
             e.Property(x => x.OpeningFloat).HasPrecision(18, 2);
+            e.Property(x => x.CashierDisplayName).HasMaxLength(120);
             e.Property(x => x.ExpectedCash).HasPrecision(18, 2);
             e.Property(x => x.CountedCash).HasPrecision(18, 2);
             e.Property(x => x.ClosingNotes).HasMaxLength(500);

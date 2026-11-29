@@ -30,4 +30,8 @@ public static class SystemRoles
         IsGeneralAdministrator(roleNames) ||
         (roleNames is not null &&
          roleNames.Any(name => string.Equals(name, Manager, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Paid-bill archive / reprint. Same roles as <see cref="CanChargeOnOpenShift"/>.</summary>
+    public static bool CanAccessPaidBillArchive(IEnumerable<string>? roleNames) =>
+        CanChargeOnOpenShift(roleNames);
 }

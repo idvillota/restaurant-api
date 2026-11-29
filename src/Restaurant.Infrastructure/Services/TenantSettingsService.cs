@@ -83,6 +83,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
         settings.BarcodesEnabled = dto.BarcodesEnabled;
         settings.CounterServiceEnabled = dto.CounterServiceEnabled;
         settings.CounterUsesPager = dto.CounterUsesPager;
+        settings.CashierNameOnShiftEnabled = dto.CashierNameOnShiftEnabled;
         ApplyBreBKey(settings, dto);
 
         await SyncDianNextConsecutiveAsync(settings, cancellationToken);
@@ -230,6 +231,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
             BarcodesEnabled = settings.BarcodesEnabled,
             CounterServiceEnabled = settings.CounterServiceEnabled,
             CounterUsesPager = settings.CounterUsesPager,
+            CashierNameOnShiftEnabled = settings.CashierNameOnShiftEnabled,
             BreBKey = settings.BreBKey,
             BreBKeyType = settings.BreBKeyType is { } keyType ? (int)keyType : null,
         };

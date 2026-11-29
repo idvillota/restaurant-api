@@ -69,6 +69,11 @@ public sealed class TenantSettingsDto
     public bool CounterUsesPager { get; set; }
 
     /// <summary>
+    /// When true, cashier views can show the typed shift name instead of the login email.
+    /// </summary>
+    public bool CashierNameOnShiftEnabled { get; set; }
+
+    /// <summary>
     /// Populated after settings update when barcodes were enabled and missing product codes were filled.
     /// </summary>
     public int ProductBarcodesAssigned { get; set; }
@@ -161,6 +166,8 @@ public sealed class UpdateTenantSettingsDto
     public bool CounterServiceEnabled { get; set; }
 
     public bool CounterUsesPager { get; set; }
+
+    public bool CashierNameOnShiftEnabled { get; set; }
 
     [MaxLength(40)]
     public string? BreBKey { get; set; }
@@ -295,6 +302,20 @@ public sealed class BillDto
     public string? ReceiptPdfRelativePath { get; set; }
     public string? ReceiptXmlRelativePath { get; set; }
     public IReadOnlyList<Guid> SalesOrderIds { get; set; } = [];
+}
+
+/// <summary>One paid bill for reprint / archive lists.</summary>
+public sealed class PaidBillListItemDto
+{
+    public Guid Id { get; set; }
+    public string Number { get; set; } = string.Empty;
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public int DianConsecutiveNumber { get; set; }
+    public DateTime PaidAtUtc { get; set; }
+    public decimal Total { get; set; }
+    public string PaymentMethodsLabel { get; set; } = string.Empty;
+    public string? TableCodes { get; set; }
+    public bool HasReceiptPdf { get; set; }
 }
 
 public sealed class BreBQrRequestDto

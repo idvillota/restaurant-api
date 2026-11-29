@@ -408,6 +408,77 @@ public sealed class BillService : IBillService
         };
     }
 
+    public async Task<IReadOnlyList<PaidBillListItemDto>> ListPaidBillsAsync(
+        DateOnly startDate,
+        DateOnly endDate,
+        CancellationToken cancellationToken = default)
+    {
+        if (endDate < startDate)
+            throw new InvalidOperationException("La fecha inicial es posterior a la fecha final.");
+
+        var (startUtc, endExclusiveUtc) = ColombiaTime.ToUtcRange(startDate, endDate);
+        var tenantId = ResolveTenantId();
+
+        var rows = await _db.Bills.AsNoTracking()
+            .Where(b =>
+                b.TenantId == tenantId &&
+                b.Status == BillStatus.Paid &&
+                b.PaidAtUtc != null &&
+                b.PaidAtUtc >= startUtc &&
+                b.PaidAtUtc < endExclusiveUtc)
+            .OrderByDescending(b => b.PaidAtUtc)
+            .Select(b => new
+            {
+                b.Id,
+                b.Number,
+                InvoiceNumber = b.Invoice != null ? b.Invoice.Number : b.Number,
+                b.DianConsecutiveNumber,
+                PaidAtUtc = b.PaidAtUtc!.Value,
+                b.Total,
+                b.TableCodesSnapshot,
+                HasReceiptPdf = b.ReceiptPdfRelativePath != null && b.ReceiptPdfRelativePath != "",
+                Methods = b.Payments
+                    .Where(p => p.Status == PaymentStatus.Completed)
+                    .Select(p => p.Method)
+                    .ToList(),
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Select(r => new PaidBillListItemDto
+            {
+                Id = r.Id,
+                Number = r.Number,
+                InvoiceNumber = r.InvoiceNumber,
+                DianConsecutiveNumber = r.DianConsecutiveNumber,
+                PaidAtUtc = r.PaidAtUtc,
+                Total = r.Total,
+                TableCodes = r.TableCodesSnapshot,
+                HasReceiptPdf = r.HasReceiptPdf,
+                PaymentMethodsLabel = FormatPaymentMethods(r.Methods),
+            })
+            .ToList();
+    }
+
+    private static string FormatPaymentMethods(IReadOnlyList<PaymentMethod> methods)
+    {
+        if (methods.Count == 0)
+            return "—";
+
+        var labels = methods
+            .Distinct()
+            .OrderBy(m => (int)m)
+            .Select(m => m switch
+            {
+                PaymentMethod.Cash => "Efectivo",
+                PaymentMethod.Card => "Tarjeta",
+                PaymentMethod.Transfer => "Transferencia",
+                PaymentMethod.Tiquetera => "Tiquetera",
+                _ => "Otro",
+            });
+        return string.Join(" + ", labels);
+    }
+
     private async Task<CheckoutTotalsDto> BuildCheckoutTotalsAsync(
         CheckoutPreviewDto dto,
         CancellationToken cancellationToken)

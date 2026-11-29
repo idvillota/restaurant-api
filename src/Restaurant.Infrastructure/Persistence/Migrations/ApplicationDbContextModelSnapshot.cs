@@ -298,6 +298,10 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Property<DateOnly>("BusinessDate")
                         .HasColumnType("date");
 
+                    b.Property<string>("CashierDisplayName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<Guid>("CashierUserId")
                         .HasColumnType("uuid");
 
@@ -2127,6 +2131,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
 
                     b.Property<int?>("BreBKeyType")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("CashierNameOnShiftEnabled")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("City")
                         .IsRequired()

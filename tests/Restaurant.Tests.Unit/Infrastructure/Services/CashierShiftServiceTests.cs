@@ -54,6 +54,47 @@ public sealed class CashierShiftServiceTests
     }
 
     [Fact]
+    public async Task OpenShiftAsync_requires_display_name_when_shift_name_flag_is_enabled()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+        var settings = await fx.Db.TenantSettings.SingleAsync();
+        settings.CashierNameOnShiftEnabled = true;
+        await fx.Db.SaveChangesAsync();
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 50m }));
+        Assert.Contains("nombre del cajero", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task OpenShiftAsync_uses_display_name_when_shift_name_flag_is_enabled()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+        var settings = await fx.Db.TenantSettings.SingleAsync();
+        settings.CashierNameOnShiftEnabled = true;
+        await fx.Db.SaveChangesAsync();
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var shift = await sut.OpenShiftAsync(new OpenCashierShiftDto
+        {
+            OpeningFloat = 100m,
+            CashierDisplayName = " Juan ",
+        });
+
+        Assert.Equal("Juan", shift.CashierEmail);
+    }
+
+    [Fact]
     public async Task RecordCashMovementAsync_requires_provider_for_provider_payment()
     {
         using var fx = new TenantDbFixture();

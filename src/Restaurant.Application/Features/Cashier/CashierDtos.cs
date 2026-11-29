@@ -7,6 +7,9 @@ public sealed class OpenCashierShiftDto
 {
     [Range(0, double.MaxValue)]
     public decimal OpeningFloat { get; set; }
+
+    [MaxLength(120)]
+    public string? CashierDisplayName { get; set; }
 }
 
 public sealed class CloseCashierShiftDto

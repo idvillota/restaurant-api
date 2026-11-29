@@ -118,5 +118,11 @@ public class TenantSettings : ITenantScoped
     /// </summary>
     public bool CounterUsesPager { get; set; }
 
+    /// <summary>
+    /// When true, shift/payment views can show the typed cashier name captured at shift open.
+    /// Off keeps the logged-in email display.
+    /// </summary>
+    public bool CashierNameOnShiftEnabled { get; set; }
+
     public Tenant Tenant { get; set; } = null!;
 }
