@@ -99,6 +99,8 @@ public static class DependencyInjection
         services.AddScoped<IIngredientMovementTypeService, IngredientMovementTypeService>();
         services.AddScoped<IIngredientMovementDocumentService, IngredientMovementDocumentService>();
         services.AddScoped<IProductProductionDocumentService, ProductProductionDocumentService>();
+        services.AddScoped<IProductMovementTypeService, ProductMovementTypeService>();
+        services.AddScoped<IProductMovementDocumentService, ProductMovementDocumentService>();
         services.AddScoped<IPurchaseService, PurchaseService>();
         services.AddScoped<ISalesOrderService, SalesOrderService>();
         services.AddScoped<IMobileSyncService, MobileSyncService>();

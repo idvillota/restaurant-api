@@ -26,6 +26,7 @@ public sealed class BillService : IBillService
     private readonly ICashierShiftService _cashierShifts;
     private readonly ISalesReceiptService _salesReceipts;
     private readonly ILunchTicketBookletService _lunchTickets;
+    private readonly IOperationalBusinessDayService _operationalDay;
     private readonly IMobileSalePublisher? _salePublisher;
     private readonly IPrintJobQueue? _printJobs;
     private readonly ILogger<BillService>? _logger;
@@ -39,6 +40,7 @@ public sealed class BillService : IBillService
         ICashierShiftService cashierShifts,
         ISalesReceiptService salesReceipts,
         ILunchTicketBookletService lunchTickets,
+        IOperationalBusinessDayService operationalDay,
         IMobileSalePublisher? salePublisher = null,
         IPrintJobQueue? printJobs = null,
         ILogger<BillService>? logger = null,
@@ -51,6 +53,7 @@ public sealed class BillService : IBillService
         _cashierShifts = cashierShifts;
         _salesReceipts = salesReceipts;
         _lunchTickets = lunchTickets;
+        _operationalDay = operationalDay;
         _salePublisher = salePublisher;
         _printJobs = printJobs;
         _logger = logger;
@@ -425,7 +428,7 @@ public sealed class BillService : IBillService
         var rows = await _db.Bills.AsNoTracking()
             .Where(b =>
                 b.TenantId == tenantId &&
-                b.Status == BillStatus.Paid &&
+                (b.Status == BillStatus.Paid || b.Status == BillStatus.Voided) &&
                 b.PaidAtUtc != null &&
                 b.PaidAtUtc >= startUtc &&
                 b.PaidAtUtc < endExclusiveUtc)
@@ -440,8 +443,11 @@ public sealed class BillService : IBillService
                 b.Total,
                 b.TableCodesSnapshot,
                 HasReceiptPdf = b.ReceiptPdfRelativePath != null && b.ReceiptPdfRelativePath != "",
+                b.Status,
+                b.VoidReason,
                 Methods = b.Payments
-                    .Where(p => p.Status == PaymentStatus.Completed)
+                    .Where(p =>
+                        p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Refunded)
                     .Select(p => p.Method)
                     .ToList(),
             })
@@ -458,9 +464,125 @@ public sealed class BillService : IBillService
                 Total = r.Total,
                 TableCodes = r.TableCodesSnapshot,
                 HasReceiptPdf = r.HasReceiptPdf,
+                Status = r.Status,
+                VoidReason = r.VoidReason,
                 PaymentMethodsLabel = FormatPaymentMethods(r.Methods),
             })
             .ToList();
+    }
+
+    public async Task<PaidBillListItemDto> VoidPaidBillAsync(
+        Guid billId,
+        VoidPaidBillDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = ResolveTenantId();
+        var userId = ResolveUserId();
+        var day = await _operationalDay.ResolveAsync(cancellationToken);
+
+        if (day.ClosureStatus == DailyClosureStatus.Closed)
+            throw new InvalidOperationException(
+                "No se puede anular: el día operativo actual está cerrado.");
+
+        var bill = await _db.Bills
+            .Include(b => b.Invoice)
+            .Include(b => b.Payments)
+            .Include(b => b.CashierShift)
+            .Include(b => b.BillOrders)
+            .FirstOrDefaultAsync(b => b.Id == billId && b.TenantId == tenantId, cancellationToken)
+            ?? throw new InvalidOperationException("Factura no encontrada.");
+
+        if (bill.Status == BillStatus.Voided)
+            throw new InvalidOperationException("Esta factura ya está anulada.");
+
+        if (bill.Status != BillStatus.Paid)
+            throw new InvalidOperationException("Solo se pueden anular facturas pagadas.");
+
+        var billBusinessDate = await ResolveBillBusinessDateAsync(bill, cancellationToken);
+        if (billBusinessDate != day.BusinessDate)
+            throw new InvalidOperationException(
+                "Solo se pueden anular facturas del día operativo actual.");
+
+        var dayClosed = await _db.DailyClosures.AnyAsync(
+            c =>
+                c.TenantId == tenantId
+                && c.BusinessDate == billBusinessDate
+                && c.Status == DailyClosureStatus.Closed,
+            cancellationToken);
+        if (dayClosed)
+            throw new InvalidOperationException(
+                "No se puede anular una factura de un día operativo cerrado.");
+
+        var reason = dto.Reason?.Trim();
+        if (string.IsNullOrEmpty(reason))
+            reason = "Factura anulada por error de cobro.";
+        if (reason.Length > 500)
+            reason = reason[..500];
+
+        await _lunchTickets.VoidUnusedPackBookletsForBillAsync(bill.Id, cancellationToken);
+
+        if (bill.Payments.Any(p => p.Status == PaymentStatus.Completed && p.Method == PaymentMethod.Tiquetera))
+        {
+            var ticketsUsed = await CountRedeemableTicketsOnBillAsync(bill.Id, cancellationToken);
+            if (ticketsUsed > 0)
+                await _lunchTickets.RestoreRedeemedTicketsAsync(bill.CustomerId, ticketsUsed, cancellationToken);
+        }
+
+        var orderIds = bill.BillOrders.Select(bo => bo.SalesOrderId).ToList();
+        var orders = await _db.SalesOrders
+            .Include(o => o.Lines)
+            .ThenInclude(l => l.ExcludedIngredients)
+            .Where(o => orderIds.Contains(o.Id))
+            .ToListAsync(cancellationToken);
+
+        foreach (var order in orders)
+        {
+            await RestockInventoryForOrderAsync(order, cancellationToken);
+            order.Status = SalesOrderStatus.Voided;
+            order.VoidedByUserId = userId;
+            order.VoidReason = reason;
+            _db.SalesOrders.Update(order);
+        }
+
+        foreach (var payment in bill.Payments.Where(p => p.Status == PaymentStatus.Completed))
+        {
+            payment.Status = PaymentStatus.Refunded;
+            _db.Payments.Update(payment);
+        }
+
+        if (bill.Invoice is not null)
+        {
+            bill.Invoice.Status = InvoiceStatus.Voided;
+            _db.Invoices.Update(bill.Invoice);
+        }
+
+        var now = DateTime.UtcNow;
+        bill.Status = BillStatus.Voided;
+        bill.VoidedAtUtc = now;
+        bill.VoidedByUserId = userId;
+        bill.VoidReason = reason;
+        _db.Bills.Update(bill);
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (bill.CashierShiftId is { } shiftId)
+            await _cashierShifts.RefreshClosedShiftExpectedCashAsync(shiftId, cancellationToken);
+
+        return new PaidBillListItemDto
+        {
+            Id = bill.Id,
+            Number = bill.Number,
+            InvoiceNumber = bill.Invoice?.Number ?? bill.Number,
+            DianConsecutiveNumber = bill.DianConsecutiveNumber,
+            PaidAtUtc = bill.PaidAtUtc ?? bill.IssuedAtUtc,
+            Total = bill.Total,
+            TableCodes = bill.TableCodesSnapshot,
+            HasReceiptPdf = !string.IsNullOrEmpty(bill.ReceiptPdfRelativePath),
+            Status = bill.Status,
+            VoidReason = bill.VoidReason,
+            PaymentMethodsLabel = FormatPaymentMethods(
+                bill.Payments.Select(p => p.Method).ToList()),
+        };
     }
 
     private static string FormatPaymentMethods(IReadOnlyList<PaymentMethod> methods)
@@ -633,6 +755,19 @@ public sealed class BillService : IBillService
 
     private async Task DeductInventoryForOrderAsync(SalesOrder order, CancellationToken cancellationToken)
     {
+        await ApplyInventoryDeltaForOrderAsync(order, restock: false, cancellationToken);
+    }
+
+    private async Task RestockInventoryForOrderAsync(SalesOrder order, CancellationToken cancellationToken)
+    {
+        await ApplyInventoryDeltaForOrderAsync(order, restock: true, cancellationToken);
+    }
+
+    private async Task ApplyInventoryDeltaForOrderAsync(
+        SalesOrder order,
+        bool restock,
+        CancellationToken cancellationToken)
+    {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
         if (mode == StockControlMode.None)
             return;
@@ -645,7 +780,7 @@ public sealed class BillService : IBillService
 
         if (mode == StockControlMode.ProductUnits)
         {
-            await DeductProductUnitsForOrderAsync(distinctLines, cancellationToken);
+            await ApplyProductUnitsDeltaAsync(distinctLines, restock, cancellationToken);
             return;
         }
 
@@ -666,18 +801,21 @@ public sealed class BillService : IBillService
             .Where(i => ingredientIds.Contains(i.Id) && i.IsActive)
             .ToDictionaryAsync(i => i.Id, cancellationToken);
 
-        foreach (var (ingredientId, deduct) in requirements)
+        foreach (var (ingredientId, qty) in requirements)
         {
             if (!ingredients.TryGetValue(ingredientId, out var ingredient))
                 continue;
 
-            ingredient.StockQuantity = InventoryCosting.SubtractStock(ingredient.StockQuantity, deduct);
+            ingredient.StockQuantity = restock
+                ? InventoryCosting.AddStock(ingredient.StockQuantity, qty)
+                : InventoryCosting.SubtractStock(ingredient.StockQuantity, qty);
             _db.Ingredients.Update(ingredient);
         }
     }
 
-    private async Task DeductProductUnitsForOrderAsync(
+    private async Task ApplyProductUnitsDeltaAsync(
         IReadOnlyList<SalesOrderLine> distinctLines,
+        bool restock,
         CancellationToken cancellationToken)
     {
         var requirements = new Dictionary<Guid, decimal>();
@@ -697,14 +835,58 @@ public sealed class BillService : IBillService
             .Where(p => productIds.Contains(p.Id) && p.IsActive)
             .ToDictionaryAsync(p => p.Id, cancellationToken);
 
-        foreach (var (productId, deduct) in requirements)
+        foreach (var (productId, qty) in requirements)
         {
             if (!products.TryGetValue(productId, out var product))
                 continue;
 
-            product.StockQuantity = InventoryCosting.SubtractStock(product.StockQuantity, deduct);
+            product.StockQuantity = restock
+                ? InventoryCosting.AddStock(product.StockQuantity, qty)
+                : InventoryCosting.SubtractStock(product.StockQuantity, qty);
             _db.Products.Update(product);
         }
+    }
+
+    private async Task<DateOnly> ResolveBillBusinessDateAsync(Bill bill, CancellationToken cancellationToken)
+    {
+        if (bill.CashierShift is not null)
+            return bill.CashierShift.BusinessDate;
+
+        if (bill.CashierShiftId is { } shiftId)
+        {
+            var shiftDate = await _db.CashierShifts.AsNoTracking()
+                .Where(s => s.Id == shiftId)
+                .Select(s => (DateOnly?)s.BusinessDate)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (shiftDate is not null)
+                return shiftDate.Value;
+        }
+
+        if (bill.PaidAtUtc is { } paidAt)
+            return ColombiaTime.CalendarDate(paidAt);
+
+        throw new InvalidOperationException("La factura no tiene fecha de pago ni turno asociado.");
+    }
+
+    private async Task<int> CountRedeemableTicketsOnBillAsync(Guid billId, CancellationToken cancellationToken)
+    {
+        var lines = await _db.BillLines.AsNoTracking()
+            .Where(l => l.BillId == billId)
+            .Select(l => new { l.ProductId, l.Quantity })
+            .ToListAsync(cancellationToken);
+        if (lines.Count == 0)
+            return 0;
+
+        var productIds = lines.Select(l => l.ProductId).Distinct().ToList();
+        var redeemable = await _db.Products.AsNoTracking()
+            .Where(p => productIds.Contains(p.Id) && p.IsLunchTicketRedeemable)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+        var redeemableSet = redeemable.ToHashSet();
+
+        return (int)Math.Round(
+            lines.Where(l => redeemableSet.Contains(l.ProductId)).Sum(l => l.Quantity),
+            MidpointRounding.AwayFromZero);
     }
 
     private async Task<List<(Guid ProductId, decimal Quantity, HashSet<Guid> Excluded)>> ExpandChoiceSpecsAsync(
@@ -1118,5 +1300,12 @@ public sealed class BillService : IBillService
         if (_tenantContext.TenantId is { } tenantId && tenantId != Guid.Empty)
             return tenantId;
         throw new InvalidOperationException("Tenant context is not available.");
+    }
+
+    private Guid ResolveUserId()
+    {
+        if (_tenantContext.UserId is { } userId && userId != Guid.Empty)
+            return userId;
+        throw new InvalidOperationException("User context is not available.");
     }
 }

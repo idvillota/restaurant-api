@@ -277,6 +277,7 @@ public sealed class TenantInitialDataImportService : ITenantInitialDataImportSer
         await _db.SaveChangesAsync(cancellationToken);
 
         await IngredientMovementTypeBootstrap.EnsureForTenantAsync(_db, tenantId, cancellationToken);
+        await ProductMovementTypeBootstrap.EnsureForTenantAsync(_db, tenantId, cancellationToken);
         await _kitchenPrinters.EnsureDefaultStationAsync(tenantId, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
 

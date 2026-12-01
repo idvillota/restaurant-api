@@ -20,7 +20,8 @@ public sealed class BillServiceListPaidBillsTests
             Mock.Of<IInventoryAvailabilityService>(),
             Mock.Of<ICashierShiftService>(),
             Mock.Of<ISalesReceiptService>(),
-            Mock.Of<ILunchTicketBookletService>());
+            Mock.Of<ILunchTicketBookletService>(),
+            Mock.Of<IOperationalBusinessDayService>());
 
     [Fact]
     public async Task ListPaidBillsAsync_filters_by_bogota_date_range_and_formats_methods()

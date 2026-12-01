@@ -110,6 +110,52 @@ public sealed class LunchTicketBookletService(
         }
     }
 
+    public async Task VoidUnusedPackBookletsForBillAsync(Guid billId, CancellationToken cancellationToken = default)
+    {
+        var booklets = await db.LunchTicketBooklets
+            .Where(b => b.PurchaseBillId == billId)
+            .ToListAsync(cancellationToken);
+        if (booklets.Count == 0)
+            return;
+
+        if (booklets.Any(b => b.RemainingTickets < b.TotalTickets))
+            throw new InvalidOperationException(
+                "No se puede anular: ya se usaron tiquetes de esta venta de tiquetera.");
+
+        db.LunchTicketBooklets.RemoveRange(booklets);
+    }
+
+    public async Task RestoreRedeemedTicketsAsync(
+        Guid customerId,
+        int tickets,
+        CancellationToken cancellationToken = default)
+    {
+        if (tickets <= 0)
+            return;
+
+        var booklets = await db.LunchTicketBooklets
+            .Where(b => b.CustomerId == customerId && b.RemainingTickets < b.TotalTickets)
+            .OrderByDescending(b => b.PurchasedAtUtc)
+            .ToListAsync(cancellationToken);
+
+        var capacity = booklets.Sum(b => b.TotalTickets - b.RemainingTickets);
+        if (capacity < tickets)
+            throw new InvalidOperationException(
+                "No se puede anular: no hay cupos de tiquetera suficientes para restaurar.");
+
+        var remaining = tickets;
+        foreach (var booklet in booklets)
+        {
+            if (remaining <= 0)
+                break;
+
+            var room = booklet.TotalTickets - booklet.RemainingTickets;
+            var give = Math.Min(room, remaining);
+            booklet.RemainingTickets += give;
+            remaining -= give;
+        }
+    }
+
     private Guid ResolveTenantId()
     {
         if (tenantContext.TenantId is { } tenantId && tenantId != Guid.Empty)

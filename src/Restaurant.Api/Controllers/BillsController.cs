@@ -130,6 +130,25 @@ public sealed class BillsController : ControllerBase
         }
     }
 
+    [HttpPost("{id:guid}/void")]
+    public async Task<ActionResult<PaidBillListItemDto>> VoidPaidBill(
+        Guid id,
+        [FromBody] VoidPaidBillDto? dto,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UserIsTenantAdministrator())
+            return Forbid();
+
+        try
+        {
+            return Ok(await _service.VoidPaidBillAsync(id, dto ?? new VoidPaidBillDto(), cancellationToken));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
     [HttpGet("{id:guid}/receipt/pdf")]
     public async Task<IActionResult> DownloadReceiptPdf(Guid id, CancellationToken cancellationToken = default)
     {
@@ -162,5 +181,11 @@ public sealed class BillsController : ControllerBase
     {
         var roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value);
         return SystemRoles.CanAccessPaidBillArchive(roles);
+    }
+
+    private bool UserIsTenantAdministrator()
+    {
+        var roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value);
+        return SystemRoles.IsGeneralAdministrator(roles);
     }
 }

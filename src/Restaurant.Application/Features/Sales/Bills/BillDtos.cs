@@ -309,7 +309,7 @@ public sealed class BillDto
     public IReadOnlyList<Guid> SalesOrderIds { get; set; } = [];
 }
 
-/// <summary>One paid bill for reprint / archive lists.</summary>
+/// <summary>One paid (or voided) bill for reprint / archive lists.</summary>
 public sealed class PaidBillListItemDto
 {
     public Guid Id { get; set; }
@@ -321,6 +321,14 @@ public sealed class PaidBillListItemDto
     public string PaymentMethodsLabel { get; set; } = string.Empty;
     public string? TableCodes { get; set; }
     public bool HasReceiptPdf { get; set; }
+    public BillStatus Status { get; set; }
+    public string? VoidReason { get; set; }
+}
+
+public sealed class VoidPaidBillDto
+{
+    [MaxLength(500)]
+    public string? Reason { get; set; }
 }
 
 public sealed class BreBQrRequestDto

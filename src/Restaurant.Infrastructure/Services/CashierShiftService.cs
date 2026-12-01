@@ -380,6 +380,20 @@ public sealed class CashierShiftService : ICashierShiftService
         return MapMovement(movement);
     }
 
+    public async Task RefreshClosedShiftExpectedCashAsync(
+        Guid shiftId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = ResolveTenantId();
+        var shift = await _db.CashierShifts.FirstOrDefaultAsync(
+            s => s.Id == shiftId && s.TenantId == tenantId,
+            cancellationToken);
+        if (shift is null || shift.Status != CashierShiftStatus.Closed)
+            return;
+
+        await RecalculateClosedShiftExpectedCashAsync(shift, cancellationToken);
+    }
+
     private async Task RecalculateClosedShiftExpectedCashAsync(
         CashierShift shift,
         CancellationToken cancellationToken)

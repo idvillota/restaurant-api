@@ -35,6 +35,9 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<IngredientMovement> IngredientMovements => Set<IngredientMovement>();
     public DbSet<ProductProductionDocument> ProductProductionDocuments => Set<ProductProductionDocument>();
     public DbSet<ProductProductionLine> ProductProductionLines => Set<ProductProductionLine>();
+    public DbSet<ProductMovementType> ProductMovementTypes => Set<ProductMovementType>();
+    public DbSet<ProductMovementDocument> ProductMovementDocuments => Set<ProductMovementDocument>();
+    public DbSet<ProductMovement> ProductMovements => Set<ProductMovement>();
     public DbSet<ProductIngredient> ProductIngredients => Set<ProductIngredient>();
     public DbSet<ProductBundleLine> ProductBundleLines => Set<ProductBundleLine>();
     public DbSet<ComboGroup> ComboGroups => Set<ComboGroup>();
@@ -251,6 +254,46 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.StockQuantitySnapshot).HasPrecision(18, 4);
             e.HasIndex(x => new { x.TenantId, x.ProductId });
             e.HasIndex(x => new { x.ProductProductionDocumentId, x.ProductId }).IsUnique();
+        });
+
+        modelBuilder.Entity<ProductMovementType>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Description).HasMaxLength(2000);
+            e.HasIndex(x => new { x.TenantId, x.Name });
+        });
+
+        modelBuilder.Entity<ProductMovementDocument>(e =>
+        {
+            e.HasOne(x => x.MovementType)
+                .WithMany(x => x.Documents)
+                .HasForeignKey(x => x.ProductMovementTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.DocumentNumber).HasMaxLength(100);
+            e.Property(x => x.Notes).HasMaxLength(2000);
+            e.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
+            e.HasIndex(x => new { x.TenantId, x.DocumentNumber });
+        });
+
+        modelBuilder.Entity<ProductMovement>(e =>
+        {
+            e.HasOne(x => x.Document)
+                .WithMany(x => x.Lines)
+                .HasForeignKey(x => x.ProductMovementDocumentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Product)
+                .WithMany()
+                .HasForeignKey(x => x.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.StockQuantitySnapshot).HasPrecision(18, 4);
+            e.Property(x => x.UnitCostSnapshot).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.TenantId, x.ProductId });
+            e.HasIndex(x => new { x.ProductMovementDocumentId, x.ProductId }).IsUnique();
         });
 
         modelBuilder.Entity<ProductIngredient>(e =>
@@ -513,12 +556,14 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId);
             e.HasOne(x => x.CashierShift).WithMany().HasForeignKey(x => x.CashierShiftId);
+            e.HasOne(x => x.VoidedByUser).WithMany().HasForeignKey(x => x.VoidedByUserId);
             e.Property(x => x.Number).HasMaxLength(40);
             e.Property(x => x.ProcessedByDisplayName).HasMaxLength(200);
             e.Property(x => x.TableCodesSnapshot).HasMaxLength(200);
             e.Property(x => x.OrderNumbersSnapshot).HasMaxLength(500);
             e.Property(x => x.ReceiptPdfRelativePath).HasMaxLength(500);
             e.Property(x => x.ReceiptXmlRelativePath).HasMaxLength(500);
+            e.Property(x => x.VoidReason).HasMaxLength(500);
             e.Property(x => x.Subtotal).HasPrecision(18, 2);
             e.Property(x => x.DiscountAmount).HasPrecision(18, 2);
             e.Property(x => x.DiscountPercent).HasPrecision(5, 2);
@@ -530,6 +575,7 @@ public sealed class ApplicationDbContext : DbContext
                 .IsUnique()
                 .HasFilter("\"DianConsecutiveNumber\" > 0");
             e.HasIndex(x => new { x.TenantId, x.PaidAtUtc });
+            e.HasIndex(x => x.VoidedByUserId);
         });
 
         modelBuilder.Entity<BillLine>(e =>
@@ -641,6 +687,15 @@ public sealed class ApplicationDbContext : DbContext
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<ProductProductionLine>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ProductMovementType>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ProductMovementDocument>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ProductMovement>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<ProductIngredient>().HasQueryFilter(e =>
