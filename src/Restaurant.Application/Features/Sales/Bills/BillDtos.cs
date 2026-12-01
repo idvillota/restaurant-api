@@ -59,6 +59,9 @@ public sealed class TenantSettingsDto
     /// <summary>When true, tenant can sell/redeem lunch ticket packs (tiqueteras).</summary>
     public bool TiqueterasEnabled { get; set; }
 
+    /// <summary>When true, checkout can use Rappi as a payment method.</summary>
+    public bool RappiPaymentsEnabled { get; set; }
+
     /// <summary>When true, barcode/QR capture and product labels are available.</summary>
     public bool BarcodesEnabled { get; set; } = true;
 
@@ -160,6 +163,8 @@ public sealed class UpdateTenantSettingsDto
     public bool RequirePriorDayCloseBeforeNewShift { get; set; }
 
     public bool TiqueterasEnabled { get; set; }
+
+    public bool RappiPaymentsEnabled { get; set; }
 
     public bool BarcodesEnabled { get; set; } = true;
 

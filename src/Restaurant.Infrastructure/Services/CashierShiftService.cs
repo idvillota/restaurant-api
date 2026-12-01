@@ -59,6 +59,7 @@ public sealed class CashierShiftService : ICashierShiftService
             DailyClosureStatus = day.ClosureStatus,
             OpenShiftsCount = openShiftsCount,
             MyOpenShift = myOpen,
+            CashierNameOnShiftEnabled = showShiftName,
             RequirePriorDayCloseBeforeNewShift = requirePriorClose,
             PendingPriorBusinessDate = pendingPrior,
             PendingPriorOpenShifts = pendingOpenShifts,
@@ -545,6 +546,7 @@ public sealed class CashierShiftService : ICashierShiftService
                 Total = g.Sum(p => p.Amount),
                 Count = g.Count(),
             })
+            .Where(t => t.Total > 0)
             .OrderBy(t => t.Method)
             .ToList();
 

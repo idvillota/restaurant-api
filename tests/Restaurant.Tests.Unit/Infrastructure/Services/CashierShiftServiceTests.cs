@@ -319,6 +319,25 @@ public sealed class CashierShiftServiceTests
     }
 
     [Fact]
+    public async Task GetBusinessDayContext_exposes_cashier_name_on_shift_flag()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var settings = await fx.Db.TenantSettings.SingleAsync();
+        settings.CashierNameOnShiftEnabled = true;
+        await fx.Db.SaveChangesAsync();
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var context = await sut.GetBusinessDayContextAsync();
+        Assert.True(context.CashierNameOnShiftEnabled);
+    }
+
+    [Fact]
     public async Task OpenShiftAsync_blocks_when_prior_activity_day_is_not_closed()
     {
         using var fx = new TenantDbFixture();

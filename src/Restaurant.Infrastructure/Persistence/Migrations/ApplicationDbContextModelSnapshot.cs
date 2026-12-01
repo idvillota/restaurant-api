@@ -2241,6 +2241,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Property<bool>("TiqueterasEnabled")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("RappiPaymentsEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("TradeName")
                         .IsRequired()
                         .HasMaxLength(200)

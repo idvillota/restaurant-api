@@ -80,6 +80,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
         }
 
         settings.TiqueterasEnabled = dto.TiqueterasEnabled;
+        settings.RappiPaymentsEnabled = dto.RappiPaymentsEnabled;
         settings.BarcodesEnabled = dto.BarcodesEnabled;
         settings.CounterServiceEnabled = dto.CounterServiceEnabled;
         settings.CounterUsesPager = dto.CounterUsesPager;
@@ -228,6 +229,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
             SeparateVitrinaCafeSales = settings.SeparateVitrinaCafeSales,
             RequirePriorDayCloseBeforeNewShift = settings.RequirePriorDayCloseBeforeNewShift,
             TiqueterasEnabled = settings.TiqueterasEnabled,
+            RappiPaymentsEnabled = settings.RappiPaymentsEnabled,
             BarcodesEnabled = settings.BarcodesEnabled,
             CounterServiceEnabled = settings.CounterServiceEnabled,
             CounterUsesPager = settings.CounterUsesPager,

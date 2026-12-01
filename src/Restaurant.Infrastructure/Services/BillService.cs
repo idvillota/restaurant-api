@@ -164,6 +164,9 @@ public sealed class BillService : IBillService
         var (totals, orders) = await LoadCheckoutContextAsync(dto, cancellationToken);
         var settings = await GetOrCreateSettingsAsync(cancellationToken);
 
+        if (!settings.RappiPaymentsEnabled && dto.Payments.Any(p => p.Method == PaymentMethod.Rappi))
+            throw new InvalidOperationException("Este local no tiene pagos Rappi habilitados.");
+
         var checkoutCustomerId = dto.CustomerId;
         var deliveryCustomerIds = orders
             .Where(o => o.IsDelivery && o.CustomerId is not null)
@@ -474,6 +477,7 @@ public sealed class BillService : IBillService
                 PaymentMethod.Card => "Tarjeta",
                 PaymentMethod.Transfer => "Transferencia",
                 PaymentMethod.Tiquetera => "Tiquetera",
+                PaymentMethod.Rappi => "Rappi",
                 _ => "Otro",
             });
         return string.Join(" + ", labels);

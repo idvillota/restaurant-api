@@ -101,6 +101,12 @@ public class TenantSettings : ITenantScoped
     public bool TiqueterasEnabled { get; set; }
 
     /// <summary>
+    /// When true, checkout can use payment method Rappi (marketplace delivery, not drawer cash).
+    /// Default false.
+    /// </summary>
+    public bool RappiPaymentsEnabled { get; set; }
+
+    /// <summary>
     /// When true, product barcodes/QR are available in catalog, sales, and production.
     /// Default true.
     /// </summary>

@@ -277,6 +277,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 CashSales = shiftPayments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount),
                 CardSales = shiftPayments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.Amount),
                 TransferSales = shiftPayments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.Amount),
+                RappiSales = shiftPayments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount),
                 CountedCash = shift.CountedCash,
                 CashOverShort = shift.CountedCash - shift.ExpectedCash,
             };
@@ -285,6 +286,7 @@ public sealed class DailyClosureService : IDailyClosureService
         var totalCash = payments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount);
         var totalCard = payments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.Amount);
         var totalTransfer = payments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.Amount);
+        var totalRappi = payments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount);
         var totalOther = payments.Where(p => p.Method == PaymentMethod.Other).Sum(p => p.Amount);
         var totalOutflows = outflows
             .Where(m => m.IsCashDrawerPayment && m.VoidedAtUtc is null)
@@ -315,6 +317,7 @@ public sealed class DailyClosureService : IDailyClosureService
             TotalCashIn = totalCash,
             TotalCard = totalCard,
             TotalTransfer = totalTransfer,
+            TotalRappi = totalRappi,
             TotalOther = totalOther,
             TotalCashOutflows = totalOutflows,
             TotalCashInflows = totalInflows,
