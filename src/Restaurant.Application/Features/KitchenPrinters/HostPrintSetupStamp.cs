@@ -10,6 +10,7 @@ public sealed class HostPrintSetupEnvelope
     public string ApiUrl { get; set; } = "";
     public string InstallDirectory { get; set; } = @"C:\Hinova\HostPrint";
     public string ConfigJson { get; set; } = "";
+    public string? RuntimeUrl { get; set; }
 }
 
 /// <summary>Pega el config al final del Setup.exe. El instalador lo lee; el usuario no ve JSON.</summary>

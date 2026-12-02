@@ -81,6 +81,7 @@ public static class DependencyInjection
             services.AddScoped<IProductImageStorage, LocalProductImageStorage>();
         services.AddScoped<IKitchenPrinterService, KitchenPrinterService>();
         services.AddSingleton<IHostPrintInstallTicketStore, HostPrintInstallTicketStore>();
+        services.AddSingleton<IHostPrintAgentArtifactStore, HostPrintAgentBlobArtifactStore>();
         services.AddScoped<IHostPrintAgentPackageService, HostPrintAgentPackageService>();
         services.AddScoped<IKitchenTicketService, KitchenTicketService>();
         services.AddScoped<ISalesReceiptService, SalesReceiptService>();

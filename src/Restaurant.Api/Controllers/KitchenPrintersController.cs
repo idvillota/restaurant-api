@@ -119,6 +119,7 @@ public sealed class KitchenPrintersController : ControllerBase
             {
                 Token = package.Token ?? string.Empty,
                 FileName = package.FileName,
+                DownloadUrl = package.DownloadUrl,
             });
         }
         catch (InvalidOperationException ex)

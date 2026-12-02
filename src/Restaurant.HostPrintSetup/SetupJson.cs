@@ -8,6 +8,7 @@ internal sealed class HostPrintSetupEnvelope
     public string ApiUrl { get; set; } = "";
     public string InstallDirectory { get; set; } = @"C:\Hinova\HostPrint";
     public string ConfigJson { get; set; } = "";
+    public string? RuntimeUrl { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
