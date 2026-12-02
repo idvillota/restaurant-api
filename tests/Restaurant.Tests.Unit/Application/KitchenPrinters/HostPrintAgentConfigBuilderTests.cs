@@ -165,11 +165,13 @@ public sealed class HostPrintAgentConfigBuilderTests
         var tenant = new Mock<ICurrentTenantContext>();
         tenant.SetupProperty(t => t.TenantId, tenantId);
         var tickets = new HostPrintInstallTicketStore();
+        var artifacts = new MemoryHostPrintAgentArtifactStore();
 
         var service = new HostPrintAgentPackageService(
             tenant.Object,
             kitchen.Object,
             tickets,
+            artifacts,
             Options.Create(new GeneratedFileStorageOptions
             {
                 AzureBlob = new AzureBlobGeneratedFileStorageOptions
@@ -202,10 +204,13 @@ public sealed class HostPrintAgentConfigBuilderTests
                 "http://localhost:5228");
 
             Assert.Equal("HostPrint-Setup.exe", setup.FileName);
+            Assert.StartsWith("https://blob.test/host-print/installs/", setup.DownloadUrl);
+            Assert.EndsWith("/HostPrint-Setup.exe", setup.DownloadUrl);
             var envelope = HostPrintSetupStamp.Read(setup.Content);
             Assert.Contains(tenantId.ToString(), envelope.ConfigJson);
             Assert.Contains("POS-80", envelope.ConfigJson);
             Assert.DoesNotContain("secret-should-not-ship", envelope.ConfigJson);
+            Assert.EndsWith("/HostPrint-runtime.zip", envelope.RuntimeUrl);
 
             var runtime = service.BuildRuntime(envelope.Token);
             using var zip = new ZipArchive(new MemoryStream(runtime.Content), ZipArchiveMode.Read);
@@ -221,6 +226,77 @@ public sealed class HostPrintAgentConfigBuilderTests
         }
     }
 
+    [Fact]
+    public async Task Package_setup_uses_blob_templates_when_disk_missing()
+    {
+        var tenantId = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var kitchen = new Mock<IKitchenPrinterService>();
+        kitchen.Setup(s => s.ListStationsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PrinterStationDto
+                {
+                    Id = Guid.NewGuid(),
+                    Name = "Cocina",
+                    Code = KitchenPrinterDefaults.DefaultStationCode,
+                    IsActive = true,
+                },
+            ]);
+
+        var tenant = new Mock<ICurrentTenantContext>();
+        tenant.SetupProperty(t => t.TenantId, tenantId);
+
+        var artifacts = new MemoryHostPrintAgentArtifactStore
+        {
+            TemplateSetup = "MZ-blob-setup"u8.ToArray(),
+            Payload =
+            [
+                new HostPrintAgentPayloadFile { Name = "HostPrintService.exe", Content = "from-blob"u8.ToArray() },
+            ],
+        };
+
+        var service = new HostPrintAgentPackageService(
+            tenant.Object,
+            kitchen.Object,
+            new HostPrintInstallTicketStore(),
+            artifacts,
+            Options.Create(new GeneratedFileStorageOptions
+            {
+                AzureBlob = new AzureBlobGeneratedFileStorageOptions
+                {
+                    ConnectionString = "UseDevelopmentStorage=true",
+                    ContainerName = "generated-files",
+                },
+            }),
+            Options.Create(new HostPrintAgentOptions
+            {
+                PayloadDirectory = Path.Combine(Path.GetTempPath(), "missing-payload-" + Guid.NewGuid()),
+                SetupPath = Path.Combine(Path.GetTempPath(), "missing-setup.exe"),
+            }),
+            new TestHostEnvironment());
+
+        var setup = await service.BuildSetupAsync(
+            new HostPrintAgentPackageRequest
+            {
+                Printers =
+                [
+                    new HostPrintAgentPrinterDto
+                    {
+                        WindowsPrinterName = "POS-80",
+                        StationCodes = ["DEFAULT"],
+                    },
+                ],
+            },
+            "https://api.example");
+
+        var envelope = HostPrintSetupStamp.Read(setup.Content);
+        Assert.Contains("MZ-blob-setup", Encoding.UTF8.GetString(setup.Content));
+        Assert.False(string.IsNullOrWhiteSpace(envelope.RuntimeUrl));
+        var runtime = service.BuildRuntime(envelope.Token);
+        using var zip = new ZipArchive(new MemoryStream(runtime.Content), ZipArchiveMode.Read);
+        Assert.Equal("from-blob", Encoding.UTF8.GetString(ReadEntry(zip, "HostPrintService.exe")));
+    }
+
     private static byte[] ReadEntry(ZipArchive zip, string name)
     {
         var entry = zip.Entries.Single(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -228,6 +304,30 @@ public sealed class HostPrintAgentConfigBuilderTests
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         return buffer.ToArray();
+    }
+
+    private sealed class MemoryHostPrintAgentArtifactStore : IHostPrintAgentArtifactStore
+    {
+        public byte[]? TemplateSetup { get; init; }
+
+        public IReadOnlyList<HostPrintAgentPayloadFile>? Payload { get; init; }
+
+        public Task<byte[]?> TryGetTemplateSetupAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(TemplateSetup);
+
+        public Task<IReadOnlyList<HostPrintAgentPayloadFile>?> TryGetPayloadFilesAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Payload);
+
+        public Task<string?> TryUploadInstallFileAsync(
+            string token,
+            string fileName,
+            byte[] content,
+            string contentType,
+            TimeSpan lifetime,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(
+                $"https://blob.test/host-print/installs/{token}/{fileName}");
     }
 
     private sealed class TestHostEnvironment : IHostEnvironment

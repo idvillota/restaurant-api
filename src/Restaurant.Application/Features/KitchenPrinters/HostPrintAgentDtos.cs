@@ -26,6 +26,8 @@ public sealed class HostPrintAgentPackage
 
     public string? Token { get; init; }
 
+    public string? DownloadUrl { get; init; }
+
     public bool IncludesRuntime { get; init; }
 
     public string ContentType { get; init; } = "application/octet-stream";
@@ -36,4 +38,6 @@ public sealed class HostPrintAgentSetupLinkDto
     public required string Token { get; init; }
 
     public required string FileName { get; init; }
+
+    public string? DownloadUrl { get; init; }
 }

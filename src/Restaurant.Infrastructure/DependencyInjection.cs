@@ -19,12 +19,6 @@ public static class DependencyInjection
     {
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
         services.Configure<PlatformOptions>(configuration.GetSection(PlatformOptions.SectionName));
-        services.Configure<CounterPickupOptions>(configuration.GetSection(CounterPickupOptions.SectionName));
-        services.AddHttpClient(WhatsAppCounterReadyNotifier.HttpClientName, client =>
-        {
-            client.Timeout = TimeSpan.FromSeconds(10);
-        });
-        services.AddScoped<ICounterReadyNotifier, WhatsAppCounterReadyNotifier>();
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<ICurrentTenantContext, CurrentTenantContext>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
@@ -87,6 +81,7 @@ public static class DependencyInjection
             services.AddScoped<IProductImageStorage, LocalProductImageStorage>();
         services.AddScoped<IKitchenPrinterService, KitchenPrinterService>();
         services.AddSingleton<IHostPrintInstallTicketStore, HostPrintInstallTicketStore>();
+        services.AddSingleton<IHostPrintAgentArtifactStore, HostPrintAgentBlobArtifactStore>();
         services.AddScoped<IHostPrintAgentPackageService, HostPrintAgentPackageService>();
         services.AddScoped<IKitchenTicketService, KitchenTicketService>();
         services.AddScoped<ISalesReceiptService, SalesReceiptService>();
@@ -102,8 +97,6 @@ public static class DependencyInjection
         services.AddScoped<IIngredientMovementTypeService, IngredientMovementTypeService>();
         services.AddScoped<IIngredientMovementDocumentService, IngredientMovementDocumentService>();
         services.AddScoped<IProductProductionDocumentService, ProductProductionDocumentService>();
-        services.AddScoped<IProductMovementTypeService, ProductMovementTypeService>();
-        services.AddScoped<IProductMovementDocumentService, ProductMovementDocumentService>();
         services.AddScoped<IPurchaseService, PurchaseService>();
         services.AddScoped<ISalesOrderService, SalesOrderService>();
         services.AddScoped<IMobileSyncService, MobileSyncService>();

@@ -9,6 +9,8 @@ namespace Restaurant.Infrastructure.Services;
 
 public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
 {
+    private static readonly TimeSpan InstallLifetime = TimeSpan.FromHours(2);
+
     private static readonly HashSet<string> PayloadSkipNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "config.production.json",
@@ -25,6 +27,7 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
     private readonly ICurrentTenantContext _tenant;
     private readonly IKitchenPrinterService _kitchenPrinters;
     private readonly IHostPrintInstallTicketStore _tickets;
+    private readonly IHostPrintAgentArtifactStore _artifacts;
     private readonly GeneratedFileStorageOptions _generatedFiles;
     private readonly HostPrintAgentOptions _agent;
     private readonly IHostEnvironment _environment;
@@ -33,6 +36,7 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
         ICurrentTenantContext tenant,
         IKitchenPrinterService kitchenPrinters,
         IHostPrintInstallTicketStore tickets,
+        IHostPrintAgentArtifactStore artifacts,
         IOptions<GeneratedFileStorageOptions> generatedFiles,
         IOptions<HostPrintAgentOptions> agent,
         IHostEnvironment environment)
@@ -40,6 +44,7 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
         _tenant = tenant;
         _kitchenPrinters = kitchenPrinters;
         _tickets = tickets;
+        _artifacts = artifacts;
         _generatedFiles = generatedFiles.Value;
         _agent = agent.Value;
         _environment = environment;
@@ -74,30 +79,47 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
             SumatraPath = _agent.SumatraPath,
         });
 
-        var setupPath = ResolveSetupPath();
-        if (!File.Exists(setupPath))
-            throw new InvalidOperationException(
-                "Falta HostPrintSetup.exe. Publique el instalador en HostPrintAgent/setup.");
-
+        var template = await ResolveSetupBytesAsync(cancellationToken);
+        var payload = await ResolvePayloadAsync(cancellationToken);
+        var runtimeZip = ZipPayload(payload);
         var token = HostPrintSetupStamp.NewToken();
+
+        var runtimeUrl = await _artifacts.TryUploadInstallFileAsync(
+            token,
+            "HostPrint-runtime.zip",
+            runtimeZip,
+            "application/zip",
+            InstallLifetime,
+            cancellationToken);
+
         var stamped = HostPrintSetupStamp.Append(
-            File.ReadAllBytes(setupPath),
+            template,
             new HostPrintSetupEnvelope
             {
                 Token = token,
                 ApiUrl = apiUrl,
                 InstallDirectory = _agent.InstallDirectory,
                 ConfigJson = json,
+                RuntimeUrl = runtimeUrl,
             });
-        _tickets.Issue(token, stamped, TimeSpan.FromHours(2));
+
+        var setupUrl = await _artifacts.TryUploadInstallFileAsync(
+            token,
+            "HostPrint-Setup.exe",
+            stamped,
+            "application/octet-stream",
+            InstallLifetime,
+            cancellationToken);
+
+        _tickets.Issue(token, stamped, InstallLifetime);
 
         return new HostPrintAgentPackage
         {
             Content = stamped,
             FileName = "HostPrint-Setup.exe",
             Token = token,
-            IncludesRuntime = Directory.Exists(ResolvePayloadDirectory())
-                && Directory.EnumerateFiles(ResolvePayloadDirectory()).Any(IsRuntimeFile),
+            DownloadUrl = setupUrl,
+            IncludesRuntime = payload.Count > 0,
             ContentType = "application/octet-stream",
         };
     }
@@ -107,37 +129,75 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
         if (!_tickets.IsValid(token))
             throw new InvalidOperationException("El instalador expiró. Descargue de nuevo desde HOST.");
 
-        var payloadDirectory = ResolvePayloadDirectory();
-        if (!Directory.Exists(payloadDirectory))
-            throw new InvalidOperationException("No hay binarios de Host Print en el API.");
-
-        using var buffer = new MemoryStream();
-        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            var added = 0;
-            foreach (var file in Directory.EnumerateFiles(payloadDirectory))
-            {
-                var name = Path.GetFileName(file);
-                if (PayloadSkipNames.Contains(name)
-                    || name.EndsWith(".local.json", StringComparison.OrdinalIgnoreCase)
-                    || IsDevPayload(name))
-                    continue;
-
-                zip.CreateEntryFromFile(file, name, CompressionLevel.NoCompression);
-                added++;
-            }
-
-            if (added == 0)
-                throw new InvalidOperationException("No hay binarios de Host Print en el API.");
-        }
-
+        var payload = ResolvePayloadAsync().GetAwaiter().GetResult();
         return new HostPrintAgentPackage
         {
-            Content = buffer.ToArray(),
+            Content = ZipPayload(payload),
             FileName = "HostPrint-runtime.zip",
             IncludesRuntime = true,
             ContentType = "application/zip",
         };
+    }
+
+    private async Task<byte[]> ResolveSetupBytesAsync(CancellationToken cancellationToken)
+    {
+        var fromBlob = await _artifacts.TryGetTemplateSetupAsync(cancellationToken);
+        if (fromBlob is { Length: > 0 })
+            return fromBlob;
+
+        var setupPath = ResolveSetupPath();
+        if (File.Exists(setupPath))
+            return await File.ReadAllBytesAsync(setupPath, cancellationToken);
+
+        throw new InvalidOperationException(
+            "Falta HostPrintSetup.exe. Publique el instalador en Blob (host-print/templates/) o en HostPrintAgent/setup.");
+    }
+
+    private async Task<IReadOnlyList<HostPrintAgentPayloadFile>> ResolvePayloadAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var fromBlob = await _artifacts.TryGetPayloadFilesAsync(cancellationToken);
+        if (fromBlob is { Count: > 0 })
+            return fromBlob;
+
+        var payloadDirectory = ResolvePayloadDirectory();
+        if (!Directory.Exists(payloadDirectory))
+            throw new InvalidOperationException("No hay binarios de Host Print en el API ni en Blob.");
+
+        var files = new List<HostPrintAgentPayloadFile>();
+        foreach (var file in Directory.EnumerateFiles(payloadDirectory))
+        {
+            var name = Path.GetFileName(file);
+            if (!IsIncludedPayload(name))
+                continue;
+
+            files.Add(new HostPrintAgentPayloadFile
+            {
+                Name = name,
+                Content = await File.ReadAllBytesAsync(file, cancellationToken),
+            });
+        }
+
+        if (files.Count == 0)
+            throw new InvalidOperationException("No hay binarios de Host Print en el API ni en Blob.");
+
+        return files;
+    }
+
+    private static byte[] ZipPayload(IReadOnlyList<HostPrintAgentPayloadFile> payload)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var file in payload)
+            {
+                var entry = zip.CreateEntry(file.Name, CompressionLevel.NoCompression);
+                using var stream = entry.Open();
+                stream.Write(file.Content);
+            }
+        }
+
+        return buffer.ToArray();
     }
 
     private string ResolvePayloadDirectory()
@@ -162,12 +222,10 @@ public sealed class HostPrintAgentPackageService : IHostPrintAgentPackageService
             : Path.Combine(_environment.ContentRootPath, configured);
     }
 
-    private static bool IsRuntimeFile(string path)
-    {
-        var name = Path.GetFileName(path);
-        return name.Equals("HostPrintService.exe", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("SumatraPDF.exe", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsIncludedPayload(string name) =>
+        !PayloadSkipNames.Contains(name)
+        && !name.EndsWith(".local.json", StringComparison.OrdinalIgnoreCase)
+        && !IsDevPayload(name);
 
     private static bool IsDevPayload(string name) =>
         name.Contains("development", StringComparison.OrdinalIgnoreCase)

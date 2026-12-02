@@ -21,7 +21,9 @@ try
     var zipPath = Path.Combine(Path.GetTempPath(), "HostPrint-runtime.zip");
     using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(15) })
     {
-        var url = $"{envelope.ApiUrl.TrimEnd('/')}/api/kitchen/printers/pc-agent/runtime?token={Uri.EscapeDataString(envelope.Token)}";
+        var url = !string.IsNullOrWhiteSpace(envelope.RuntimeUrl)
+            ? envelope.RuntimeUrl
+            : $"{envelope.ApiUrl.TrimEnd('/')}/api/kitchen/printers/pc-agent/runtime?token={Uri.EscapeDataString(envelope.Token)}";
         using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
         if (!response.IsSuccessStatusCode)
         {
