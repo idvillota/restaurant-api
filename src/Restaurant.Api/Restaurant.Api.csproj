@@ -20,4 +20,12 @@
     <ProjectReference Include="..\Restaurant.Infrastructure\Restaurant.Infrastructure.csproj" />
   </ItemGroup>
 
+  <!-- HostPrint setup/payload binaries (gitignored); copy when present for local/dev publish. -->
+  <ItemGroup>
+    <Content Include="HostPrintAgent\**\*"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Condition="Exists('HostPrintAgent')" />
+  </ItemGroup>
+
 </Project>
