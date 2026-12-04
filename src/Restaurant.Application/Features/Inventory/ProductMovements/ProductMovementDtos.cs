@@ -45,7 +45,7 @@ public sealed class CreateProductMovementDocumentDto
     [Required]
     public Guid ProductMovementTypeId { get; set; }
 
-    [Required]
+    /// <summary>Optional. When blank, the API assigns PMOV-yyyyMMdd-0001 (Colombia day + consecutive).</summary>
     [MaxLength(100)]
     public string DocumentNumber { get; set; } = string.Empty;
 
