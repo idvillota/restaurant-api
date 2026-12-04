@@ -5,6 +5,7 @@ using Restaurant.Application.Features.Cashier;
 using Restaurant.Domain.Entities;
 using Restaurant.Domain.Enums;
 using Restaurant.Domain.Sales;
+using Restaurant.Infrastructure.Authorization;
 using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 
@@ -32,11 +33,12 @@ public sealed class CashierShiftService : ICashierShiftService
     public async Task<BusinessDayContextDto> GetBusinessDayContextAsync(CancellationToken cancellationToken = default)
     {
         var (tenantId, _, day) = await ResolveContextAsync(cancellationToken);
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(tenantId, cancellationToken);
         var openShiftsCount = await _db.CashierShifts.CountAsync(
             s => s.TenantId == tenantId && s.BusinessDate == day.BusinessDate && s.Status == CashierShiftStatus.Open,
             cancellationToken);
 
-        var myOpen = await GetMyOpenShiftAsync(cancellationToken);
+        var myOpen = await GetMyOpenShiftAsync(showShiftName, cancellationToken);
         var requirePriorClose = await PriorOperationalDayCloseGate.IsEnabledAsync(
             _db, tenantId, cancellationToken);
         var pendingPrior = requirePriorClose
@@ -57,6 +59,7 @@ public sealed class CashierShiftService : ICashierShiftService
             DailyClosureStatus = day.ClosureStatus,
             OpenShiftsCount = openShiftsCount,
             MyOpenShift = myOpen,
+            CashierNameOnShiftEnabled = showShiftName,
             RequirePriorDayCloseBeforeNewShift = requirePriorClose,
             PendingPriorBusinessDate = pendingPrior,
             PendingPriorOpenShifts = pendingOpenShifts,
@@ -64,6 +67,15 @@ public sealed class CashierShiftService : ICashierShiftService
     }
 
     public async Task<CashierShiftSummaryDto?> GetMyOpenShiftAsync(CancellationToken cancellationToken = default)
+    {
+        var (tenantId, _, _) = await ResolveContextAsync(cancellationToken);
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(tenantId, cancellationToken);
+        return await GetMyOpenShiftAsync(showShiftName, cancellationToken);
+    }
+
+    private async Task<CashierShiftSummaryDto?> GetMyOpenShiftAsync(
+        bool showShiftName,
+        CancellationToken cancellationToken = default)
     {
         var (tenantId, userId, day) = await ResolveContextAsync(cancellationToken);
         var shift = await _db.CashierShifts
@@ -77,7 +89,7 @@ public sealed class CashierShiftService : ICashierShiftService
                     s.Status == CashierShiftStatus.Open,
                 cancellationToken);
 
-        return shift is null ? null : MapSummary(shift);
+        return shift is null ? null : MapSummary(shift, showShiftName);
     }
 
     public async Task<CashierShiftSummaryDto> OpenShiftAsync(
@@ -86,6 +98,8 @@ public sealed class CashierShiftService : ICashierShiftService
     {
         var (tenantId, userId, day) = await ResolveContextAsync(cancellationToken);
         EnsureDayOpen(day);
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(tenantId, cancellationToken);
+        var shiftDisplayName = NormalizeShiftDisplayName(dto.CashierDisplayName, showShiftName);
 
         var businessDate = day.BusinessDate;
         var blockingDate = await PriorOperationalDayCloseGate.FindBlockingDateAsync(
@@ -115,12 +129,13 @@ public sealed class CashierShiftService : ICashierShiftService
             BusinessDate = businessDate,
             OpenedAtUtc = DateTime.UtcNow,
             OpeningFloat = decimal.Round(Math.Max(0, dto.OpeningFloat), 2, MidpointRounding.AwayFromZero),
+            CashierDisplayName = shiftDisplayName,
         };
 
         await _db.CashierShifts.AddAsync(shift, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
 
-        return MapSummary(shift, user.Email);
+        return MapSummary(shift, showShiftName, user.Email);
     }
 
     public async Task<CashierShiftReportDto> CloseShiftAsync(
@@ -187,6 +202,7 @@ public sealed class CashierShiftService : ICashierShiftService
         CancellationToken cancellationToken = default)
     {
         var tenantId = ResolveTenantId();
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(tenantId, cancellationToken);
         var query = _db.CashierShifts
             .AsNoTracking()
             .Include(s => s.CashierUser)
@@ -200,7 +216,7 @@ public sealed class CashierShiftService : ICashierShiftService
             .Take(businessDate is null ? 180 : 500)
             .ToListAsync(cancellationToken);
 
-        return shifts.Select(s => MapSummary(s)).ToList();
+        return shifts.Select(s => MapSummary(s, showShiftName)).ToList();
     }
 
     public async Task<CashMovementDto> RecordCashMovementAsync(
@@ -364,6 +380,20 @@ public sealed class CashierShiftService : ICashierShiftService
         return MapMovement(movement);
     }
 
+    public async Task RefreshClosedShiftExpectedCashAsync(
+        Guid shiftId,
+        CancellationToken cancellationToken = default)
+    {
+        var tenantId = ResolveTenantId();
+        var shift = await _db.CashierShifts.FirstOrDefaultAsync(
+            s => s.Id == shiftId && s.TenantId == tenantId,
+            cancellationToken);
+        if (shift is null || shift.Status != CashierShiftStatus.Closed)
+            return;
+
+        await RecalculateClosedShiftExpectedCashAsync(shift, cancellationToken);
+    }
+
     private async Task RecalculateClosedShiftExpectedCashAsync(
         CashierShift shift,
         CancellationToken cancellationToken)
@@ -407,10 +437,41 @@ public sealed class CashierShiftService : ICashierShiftService
                 s.Status == CashierShiftStatus.Open,
             cancellationToken);
 
-        if (shift is null)
+        if (shift is not null)
+            return (shift.Id, userId);
+
+        if (!await CanChargeOnOpenShiftAsync(tenantId, userId, cancellationToken))
             throw new InvalidOperationException("Open a cashier shift before processing payments.");
 
-        return (shift.Id, userId);
+        var openShiftIds = await _db.CashierShifts.AsNoTracking()
+            .Where(s =>
+                s.TenantId == tenantId &&
+                s.BusinessDate == day.BusinessDate &&
+                s.Status == CashierShiftStatus.Open)
+            .Select(s => s.Id)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+
+        if (openShiftIds.Count == 1)
+            return (openShiftIds[0], userId);
+
+        if (openShiftIds.Count == 0)
+            throw new InvalidOperationException("Open a cashier shift before processing payments.");
+
+        throw new InvalidOperationException(
+            "Hay más de un turno abierto. El cobro solo es posible cuando hay un único turno.");
+    }
+
+    private async Task<bool> CanChargeOnOpenShiftAsync(
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var names = await _db.TenantUsers.AsNoTracking()
+            .Where(tu => tu.TenantId == tenantId && tu.UserId == userId && tu.IsActive)
+            .SelectMany(tu => tu.TenantUserRoles.Select(tur => tur.Role.Name))
+            .ToListAsync(cancellationToken);
+        return SystemRoles.CanChargeOnOpenShift(names);
     }
 
     private async Task<CashierShiftReportDto> CompleteCloseShiftAsync(
@@ -440,7 +501,8 @@ public sealed class CashierShiftService : ICashierShiftService
             // Shift is already closed; PDF can be generated on download.
         }
 
-        report.Shift = MapSummary(shift);
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(shift.TenantId, cancellationToken);
+        report.Shift = MapSummary(shift, showShiftName);
         report.Shift.CashOverShort = shift.CountedCash - shift.ExpectedCash;
         return report;
     }
@@ -498,6 +560,7 @@ public sealed class CashierShiftService : ICashierShiftService
                 Total = g.Sum(p => p.Amount),
                 Count = g.Count(),
             })
+            .Where(t => t.Total > 0)
             .OrderBy(t => t.Method)
             .ToList();
 
@@ -526,7 +589,8 @@ public sealed class CashierShiftService : ICashierShiftService
             .Where(m => m.IsCashDrawerPayment && m.VoidedAtUtc is null)
             .Sum(m => m.Amount);
 
-        var summary = MapSummary(shift);
+        var showShiftName = await IsCashierNameOnShiftEnabledAsync(shift.TenantId, cancellationToken);
+        var summary = MapSummary(shift, showShiftName);
         if (summary.ExpectedCash is not null && summary.CountedCash is not null)
             summary.CashOverShort = summary.CountedCash - summary.ExpectedCash;
 
@@ -562,12 +626,19 @@ public sealed class CashierShiftService : ICashierShiftService
         return (tenantId, userId, day);
     }
 
-    private static CashierShiftSummaryDto MapSummary(CashierShift shift, string? cashierEmail = null) =>
-        new()
+    private static CashierShiftSummaryDto MapSummary(
+        CashierShift shift,
+        bool showShiftName,
+        string? cashierEmail = null)
+    {
+        var email = cashierEmail ?? shift.CashierUser?.Email ?? string.Empty;
+        return new CashierShiftSummaryDto
         {
             Id = shift.Id,
             CashierUserId = shift.CashierUserId,
-            CashierEmail = cashierEmail ?? shift.CashierUser?.Email ?? string.Empty,
+            CashierEmail = showShiftName
+                ? NormalizeShiftDisplayName(shift.CashierDisplayName, false) ?? email
+                : email,
             Status = shift.Status,
             BusinessDate = shift.BusinessDate,
             OpenedAtUtc = shift.OpenedAtUtc,
@@ -580,6 +651,31 @@ public sealed class CashierShiftService : ICashierShiftService
                 : null,
             HasClosurePdf = !string.IsNullOrWhiteSpace(shift.ClosurePdfRelativePath),
         };
+    }
+
+    private async Task<bool> IsCashierNameOnShiftEnabledAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        var enabled = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (bool?)s.CashierNameOnShiftEnabled)
+            .FirstOrDefaultAsync(cancellationToken);
+        return enabled == true;
+    }
+
+    private static string? NormalizeShiftDisplayName(string? value, bool required)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            if (required)
+                throw new InvalidOperationException("Indique el nombre del cajero para este turno.");
+            return null;
+        }
+
+        var normalized = value.Trim();
+        if (normalized.Length < 2)
+            throw new InvalidOperationException("El nombre del cajero debe tener al menos 2 caracteres.");
+        return normalized.Length > 120 ? normalized[..120] : normalized;
+    }
 
     private static CashMovementDto MapMovement(CashMovement movement, string? providerName = null) =>
         new()

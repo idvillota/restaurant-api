@@ -101,10 +101,34 @@ public class TenantSettings : ITenantScoped
     public bool TiqueterasEnabled { get; set; }
 
     /// <summary>
+    /// When true, checkout can use payment method Rappi (marketplace delivery, not drawer cash).
+    /// Default false.
+    /// </summary>
+    public bool RappiPaymentsEnabled { get; set; }
+
+    /// <summary>
     /// When true, product barcodes/QR are available in catalog, sales, and production.
     /// Default true.
     /// </summary>
     public bool BarcodesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Food-plaza counter. Off by default so table and delivery tenants are unchanged.
+    /// When on, this tenant takes named pickup orders, charges before the kitchen, and does not assign tables.
+    /// </summary>
+    public bool CounterServiceEnabled { get; set; }
+
+    /// <summary>
+    /// When counter service is on, call the guest with a numbered puck instead of WhatsApp.
+    /// Off keeps the WhatsApp notice. The choice is copied onto each new order.
+    /// </summary>
+    public bool CounterUsesPager { get; set; }
+
+    /// <summary>
+    /// When true, shift/payment views can show the typed cashier name captured at shift open.
+    /// Off keeps the logged-in email display.
+    /// </summary>
+    public bool CashierNameOnShiftEnabled { get; set; }
 
     public Tenant Tenant { get; set; } = null!;
 }

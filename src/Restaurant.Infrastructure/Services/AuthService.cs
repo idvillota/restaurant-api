@@ -108,6 +108,7 @@ public sealed class AuthService : IAuthService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         await IngredientMovementTypeBootstrap.EnsureForTenantAsync(_db, tenant.Id, cancellationToken);
+        await ProductMovementTypeBootstrap.EnsureForTenantAsync(_db, tenant.Id, cancellationToken);
         await _kitchenPrinters.EnsureDefaultStationAsync(tenant.Id, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
 

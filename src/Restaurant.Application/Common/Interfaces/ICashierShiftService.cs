@@ -22,6 +22,12 @@ public interface ICashierShiftService
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<CashierProviderOptionDto>> ListActiveProvidersAsync(CancellationToken cancellationToken = default);
     Task<(Guid ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Recalculates ExpectedCash when payments change after the shift already closed (e.g. voided bill).
+    /// No-op when the shift is missing or still open.
+    /// </summary>
+    Task RefreshClosedShiftExpectedCashAsync(Guid shiftId, CancellationToken cancellationToken = default);
 }
 
 public interface IDailyClosureService

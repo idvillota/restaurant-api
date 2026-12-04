@@ -110,6 +110,7 @@ internal static class PlanillaDocumentFactory
                 Total = g.Sum(p => p.Amount),
                 Count = g.Count(),
             })
+            .Where(row => row.Total > 0)
             .ToList();
 
     private static IReadOnlyList<PlanillaEgresoRow> GroupEgresos(
@@ -132,6 +133,7 @@ internal static class PlanillaDocumentFactory
             PaymentMethod.Card => "Tarjeta",
             PaymentMethod.Transfer => "Transferencia",
             PaymentMethod.Tiquetera => "Tiquetera",
+            PaymentMethod.Rappi => "Rappi",
             _ => "Otro",
         };
 

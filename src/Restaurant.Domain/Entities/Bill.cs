@@ -26,8 +26,14 @@ public class Bill : EntityBase, ITenantScoped
     public string? ReceiptPdfRelativePath { get; set; }
     public string? ReceiptXmlRelativePath { get; set; }
 
+    /// <summary>Set when Status = Voided (logical annulment of a paid sale).</summary>
+    public DateTime? VoidedAtUtc { get; set; }
+    public Guid? VoidedByUserId { get; set; }
+    public string? VoidReason { get; set; }
+
     public Customer Customer { get; set; } = null!;
     public CashierShift? CashierShift { get; set; }
+    public User? VoidedByUser { get; set; }
     public ICollection<BillSalesOrder> BillOrders { get; set; } = new List<BillSalesOrder>();
     public ICollection<BillLine> Lines { get; set; } = new List<BillLine>();
     public Invoice? Invoice { get; set; }

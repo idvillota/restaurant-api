@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Restaurant.Api.Authorization;
 using Restaurant.Application.Authorization;
@@ -5,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Features.Sales.Bills;
 using Restaurant.Application.Features.Sales.LunchTickets;
+using Restaurant.Infrastructure.Authorization;
 using Restaurant.Infrastructure.Persistence;
 
 namespace Restaurant.Api.Controllers;
@@ -109,6 +111,44 @@ public sealed class BillsController : ControllerBase
         }
     }
 
+    [HttpGet("receipts")]
+    public async Task<ActionResult<IReadOnlyList<PaidBillListItemDto>>> ListReceipts(
+        [FromQuery] DateOnly startDate,
+        [FromQuery] DateOnly endDate,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UserCanAccessPaidBillArchive())
+            return Forbid();
+
+        try
+        {
+            return Ok(await _service.ListPaidBillsAsync(startDate, endDate, cancellationToken));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [HttpPost("{id:guid}/void")]
+    public async Task<ActionResult<PaidBillListItemDto>> VoidPaidBill(
+        Guid id,
+        [FromBody] VoidPaidBillDto? dto,
+        CancellationToken cancellationToken = default)
+    {
+        if (!UserIsTenantAdministrator())
+            return Forbid();
+
+        try
+        {
+            return Ok(await _service.VoidPaidBillAsync(id, dto ?? new VoidPaidBillDto(), cancellationToken));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
+    }
+
     [HttpGet("{id:guid}/receipt/pdf")]
     public async Task<IActionResult> DownloadReceiptPdf(Guid id, CancellationToken cancellationToken = default)
     {
@@ -135,5 +175,17 @@ public sealed class BillsController : ControllerBase
             return NotFound();
 
         return File(file.Stream, "application/xml", $"factura-{bill.DianConsecutiveNumber}.xml");
+    }
+
+    private bool UserCanAccessPaidBillArchive()
+    {
+        var roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value);
+        return SystemRoles.CanAccessPaidBillArchive(roles);
+    }
+
+    private bool UserIsTenantAdministrator()
+    {
+        var roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value);
+        return SystemRoles.IsGeneralAdministrator(roles);
     }
 }

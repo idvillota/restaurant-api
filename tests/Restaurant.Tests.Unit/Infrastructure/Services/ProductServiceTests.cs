@@ -952,4 +952,160 @@ public sealed class ProductServiceTests
         Assert.NotNull(bundle);
         Assert.Equal(2, bundle!.Lines.Count);
     }
+
+    [Fact]
+    public async Task Stock_report_is_refused_unless_the_tenant_tracks_product_units()
+    {
+        using var fx = new TenantDbFixture();
+        var sut = CreateSut(fx);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.BuildStockPdfAsync(false));
+
+        Assert.Contains("unidades de producto", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Stock_report_lists_the_whole_catalog_sorted_with_low_stock()
+    {
+        using var fx = new TenantDbFixture();
+        var drinks = Guid.NewGuid();
+        var food = Guid.NewGuid();
+        fx.Db.ProductTypes.AddRange(
+            new ProductType { Id = drinks, TenantId = fx.TenantId, Name = "Bebidas", IsActive = true },
+            new ProductType { Id = food, TenantId = fx.TenantId, Name = "Comidas", IsActive = true });
+        fx.Db.TenantSettings.Add(new TenantSettings
+        {
+            TenantId = fx.TenantId,
+            TradeName = "Patio",
+            StockControlMode = StockControlMode.ProductUnits,
+            InventoryEnabled = false,
+            BarcodesEnabled = true,
+        });
+        fx.Db.Products.AddRange(
+            new Product
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductTypeId = food,
+                Name = "Zebra",
+                CompositionType = EProductType.Prepared,
+                UnitPrice = 1m,
+                StockQuantity = 2m,
+                MinimumStockQuantity = 5m,
+                Barcode = "111",
+                IsActive = true,
+            },
+            new Product
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductTypeId = drinks,
+                Name = "Jugo",
+                CompositionType = EProductType.Resale,
+                UnitPrice = 1m,
+                StockQuantity = 9m,
+                IsActive = true,
+            },
+            new Product
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductTypeId = food,
+                Name = "Arepa",
+                CompositionType = EProductType.ChoiceCombo,
+                ComboOnly = true,
+                UnitPrice = 1m,
+                StockQuantity = 4m,
+                MinimumStockQuantity = 4m,
+                IsActive = true,
+            },
+            new Product
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductTypeId = food,
+                Name = "Retirado",
+                UnitPrice = 1m,
+                StockQuantity = 1m,
+                IsActive = false,
+            });
+        await fx.Db.SaveChangesAsync();
+        var sut = CreateSut(fx);
+
+        var active = await sut.BuildStockReportAsync(includeInactive: false);
+        Assert.Equal("Patio", active.TenantName);
+        Assert.True(active.IncludeBarcode);
+        Assert.Equal(["Jugo", "Arepa", "Zebra"], active.Lines.Select(l => l.Name).ToArray());
+        Assert.Equal("Reventa", active.Lines[0].TypeLabel);
+        Assert.False(active.Lines[0].IsLow);
+        Assert.Equal("Combo con opciones · Solo en combo", active.Lines[1].TypeLabel);
+        Assert.True(active.Lines[1].IsLow);
+        Assert.Equal("111", active.Lines[2].Barcode);
+        Assert.True(active.Lines[2].IsLow);
+        Assert.Null(active.Lines[0].MinimumStockQuantity);
+
+        var withInactive = await sut.BuildStockReportAsync(includeInactive: true);
+        Assert.Equal(["Jugo", "Arepa", "Retirado", "Zebra"], withInactive.Lines.Select(l => l.Name).ToArray());
+        Assert.Contains(withInactive.Lines, l => l.Name == "Retirado" && !l.IsActive);
+
+        var pdf = await sut.BuildStockPdfAsync(false);
+        Assert.True(pdf.Length > 100);
+        Assert.Equal((byte)'%', pdf[0]);
+        Assert.Equal((byte)'P', pdf[1]);
+        Assert.Equal((byte)'D', pdf[2]);
+        Assert.Equal((byte)'F', pdf[3]);
+    }
+
+    [Fact]
+    public async Task Minimum_stock_is_saved_only_while_the_tenant_tracks_product_units()
+    {
+        using var fx = new TenantDbFixture();
+        var typeId = Guid.NewGuid();
+        fx.Db.ProductTypes.Add(new ProductType
+        {
+            Id = typeId,
+            TenantId = fx.TenantId,
+            Name = "Food",
+            IsActive = true,
+        });
+        await fx.Db.SaveChangesAsync();
+        var sut = CreateSut(fx);
+
+        var ignored = await sut.CreateAsync(new CreateProductDto
+        {
+            ProductTypeId = typeId,
+            Name = "Cake",
+            UnitPrice = 1m,
+            MinimumStockQuantity = 5m,
+        });
+        Assert.Null(ignored.MinimumStockQuantity);
+
+        fx.Db.TenantSettings.Add(new TenantSettings
+        {
+            TenantId = fx.TenantId,
+            StockControlMode = StockControlMode.ProductUnits,
+            InventoryEnabled = false,
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var saved = await sut.UpdateAsync(ignored.Id, new UpdateProductDto
+        {
+            ProductTypeId = typeId,
+            Name = "Cake",
+            UnitPrice = 1m,
+            IsActive = true,
+            MinimumStockQuantity = 5m,
+        });
+        Assert.Equal(5m, saved!.MinimumStockQuantity);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.UpdateAsync(ignored.Id, new UpdateProductDto
+            {
+                ProductTypeId = typeId,
+                Name = "Cake",
+                UnitPrice = 1m,
+                IsActive = true,
+                MinimumStockQuantity = -1m,
+            }));
+    }
 }

@@ -28,7 +28,19 @@ public class Product : EntityBase, ITenantScoped
     /// </summary>
     public decimal StockQuantity { get; set; }
 
+    /// <summary>
+    /// Warn when <see cref="StockQuantity"/> is at or below this value.
+    /// Used only while stock control is product units. Null means no warning. Does not block a sale.
+    /// </summary>
+    public decimal? MinimumStockQuantity { get; set; }
+
     public bool IsActive { get; set; } = true;
+
+    /// <summary>
+    /// When true, the product is hidden from the menu and cannot be sold on its own.
+    /// It can still be chosen inside a combo.
+    /// </summary>
+    public bool ComboOnly { get; set; }
 
     /// <summary>
     /// When set (e.g. 10 or 20), selling this product creates a prepaid lunch-ticket booklet.

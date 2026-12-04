@@ -39,6 +39,7 @@ public static class DependencyInjection
         services.AddScoped<ITenantUserInviteService, TenantUserInviteService>();
         services.Configure<ProductImageOptions>(configuration.GetSection(ProductImageOptions.SectionName));
         services.Configure<GeneratedFileStorageOptions>(configuration.GetSection(GeneratedFileStorageOptions.SectionName));
+        services.Configure<HostPrintAgentOptions>(configuration.GetSection(HostPrintAgentOptions.SectionName));
 
         var storageProvider = configuration
             .GetSection(GeneratedFileStorageOptions.SectionName)["Provider"];
@@ -79,6 +80,9 @@ public static class DependencyInjection
         else
             services.AddScoped<IProductImageStorage, LocalProductImageStorage>();
         services.AddScoped<IKitchenPrinterService, KitchenPrinterService>();
+        services.AddSingleton<IHostPrintInstallTicketStore, HostPrintInstallTicketStore>();
+        services.AddSingleton<IHostPrintAgentArtifactStore, HostPrintAgentBlobArtifactStore>();
+        services.AddScoped<IHostPrintAgentPackageService, HostPrintAgentPackageService>();
         services.AddScoped<IKitchenTicketService, KitchenTicketService>();
         services.AddScoped<ISalesReceiptService, SalesReceiptService>();
         services.AddScoped<IProductService, ProductService>();
@@ -92,6 +96,8 @@ public static class DependencyInjection
         services.AddScoped<IIngredientService, IngredientService>();
         services.AddScoped<IIngredientMovementTypeService, IngredientMovementTypeService>();
         services.AddScoped<IIngredientMovementDocumentService, IngredientMovementDocumentService>();
+        services.AddScoped<IProductMovementTypeService, ProductMovementTypeService>();
+        services.AddScoped<IProductMovementDocumentService, ProductMovementDocumentService>();
         services.AddScoped<IProductProductionDocumentService, ProductProductionDocumentService>();
         services.AddScoped<IPurchaseService, PurchaseService>();
         services.AddScoped<ISalesOrderService, SalesOrderService>();

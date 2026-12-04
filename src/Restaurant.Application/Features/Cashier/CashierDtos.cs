@@ -7,6 +7,9 @@ public sealed class OpenCashierShiftDto
 {
     [Range(0, double.MaxValue)]
     public decimal OpeningFloat { get; set; }
+
+    [MaxLength(120)]
+    public string? CashierDisplayName { get; set; }
 }
 
 public sealed class CloseCashierShiftDto
@@ -146,6 +149,7 @@ public sealed class DailyShiftRollupDto
     public decimal CashSales { get; set; }
     public decimal CardSales { get; set; }
     public decimal TransferSales { get; set; }
+    public decimal RappiSales { get; set; }
     public decimal? CountedCash { get; set; }
     public decimal? CashOverShort { get; set; }
 }
@@ -163,6 +167,7 @@ public sealed class DailyClosureReportDto
     public decimal TotalCashIn { get; set; }
     public decimal TotalCard { get; set; }
     public decimal TotalTransfer { get; set; }
+    public decimal TotalRappi { get; set; }
     public decimal TotalOther { get; set; }
     public decimal TotalCashOutflows { get; set; }
     public decimal TotalCashInflows { get; set; }
@@ -198,6 +203,12 @@ public sealed class BusinessDayContextDto
     public DailyClosureStatus DailyClosureStatus { get; set; }
     public int OpenShiftsCount { get; set; }
     public CashierShiftSummaryDto? MyOpenShift { get; set; }
+
+    /// <summary>
+    /// When true, opening a shift should collect a typed cashier display name.
+    /// Exposed here so cashiers (without settings.tenant) still see the field.
+    /// </summary>
+    public bool CashierNameOnShiftEnabled { get; set; }
 
     /// <summary>When true, opening a shift on a new day is blocked until prior activity dates are closed.</summary>
     public bool RequirePriorDayCloseBeforeNewShift { get; set; }

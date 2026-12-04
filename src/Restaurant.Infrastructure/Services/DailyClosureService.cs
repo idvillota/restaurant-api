@@ -30,6 +30,10 @@ public sealed class DailyClosureService : IDailyClosureService
         CancellationToken cancellationToken = default)
     {
         var tenantId = ResolveTenantId();
+        var showShiftName = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (bool?)s.CashierNameOnShiftEnabled)
+            .FirstOrDefaultAsync(cancellationToken) == true;
         return await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
     }
 
@@ -132,6 +136,11 @@ public sealed class DailyClosureService : IDailyClosureService
         DateOnly businessDate,
         CancellationToken cancellationToken)
     {
+        var showShiftName = await _db.TenantSettings.AsNoTracking()
+            .Where(s => s.TenantId == tenantId)
+            .Select(s => (bool?)s.CashierNameOnShiftEnabled)
+            .FirstOrDefaultAsync(cancellationToken) == true;
+
         var closureSummary = await _db.DailyClosures
             .AsNoTracking()
             .Where(c => c.TenantId == tenantId && c.BusinessDate == businessDate)
@@ -161,6 +170,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 s.Status,
                 s.CountedCash,
                 s.ExpectedCash,
+                s.CashierDisplayName,
                 CashierEmail = s.CashierUser.Email,
             })
             .ToListAsync(cancellationToken);
@@ -254,7 +264,11 @@ public sealed class DailyClosureService : IDailyClosureService
             return new DailyShiftRollupDto
             {
                 ShiftId = shift.Id,
-                CashierEmail = shift.CashierEmail,
+                CashierEmail = showShiftName
+                    ? string.IsNullOrWhiteSpace(shift.CashierDisplayName)
+                        ? shift.CashierEmail
+                        : shift.CashierDisplayName.Trim()
+                    : shift.CashierEmail,
                 OpenedAtUtc = shift.OpenedAtUtc,
                 ClosedAtUtc = shift.ClosedAtUtc,
                 Status = shift.Status,
@@ -263,6 +277,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 CashSales = shiftPayments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount),
                 CardSales = shiftPayments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.Amount),
                 TransferSales = shiftPayments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.Amount),
+                RappiSales = shiftPayments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount),
                 CountedCash = shift.CountedCash,
                 CashOverShort = shift.CountedCash - shift.ExpectedCash,
             };
@@ -271,6 +286,7 @@ public sealed class DailyClosureService : IDailyClosureService
         var totalCash = payments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount);
         var totalCard = payments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.Amount);
         var totalTransfer = payments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.Amount);
+        var totalRappi = payments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount);
         var totalOther = payments.Where(p => p.Method == PaymentMethod.Other).Sum(p => p.Amount);
         var totalOutflows = outflows
             .Where(m => m.IsCashDrawerPayment && m.VoidedAtUtc is null)
@@ -301,6 +317,7 @@ public sealed class DailyClosureService : IDailyClosureService
             TotalCashIn = totalCash,
             TotalCard = totalCard,
             TotalTransfer = totalTransfer,
+            TotalRappi = totalRappi,
             TotalOther = totalOther,
             TotalCashOutflows = totalOutflows,
             TotalCashInflows = totalInflows,

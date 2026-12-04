@@ -133,4 +133,42 @@ public sealed class PlanillaDocumentFactoryTests
         Assert.Equal(0m, model.VitrinaCafeSales);
         Assert.Equal("Tarjeta", model.PaymentsByMethod.Single().MethodLabel);
     }
+
+    [Fact]
+    public void Build_includes_rappi_payment_row_only_when_amount_positive()
+    {
+        var model = PlanillaDocumentFactory.Build(
+            "Raiz",
+            new DateOnly(2026, 11, 30),
+            isDailyPlanilla: true,
+            separateVitrina: false,
+            dayNotes: null,
+            [
+                new PlanillaShiftInput
+                {
+                    CashierEmail = "cajero@test.local",
+                    OpenedAtUtc = DateTime.UtcNow,
+                    Payments =
+                    [
+                        new PlanillaPaymentInput
+                        {
+                            BillId = Guid.NewGuid(),
+                            Amount = 45_000m,
+                            Method = PaymentMethod.Rappi,
+                        },
+                        new PlanillaPaymentInput
+                        {
+                            BillId = Guid.NewGuid(),
+                            Amount = 0m,
+                            Method = PaymentMethod.Other,
+                        },
+                    ],
+                    BillLines = [],
+                },
+            ]);
+
+        Assert.Equal("Rappi", PlanillaDocumentFactory.PaymentLabel(PaymentMethod.Rappi));
+        Assert.Equal(["Rappi"], model.PaymentsByMethod.Select(p => p.MethodLabel).ToArray());
+        Assert.Equal(45_000m, model.PaymentsByMethod.Single().Total);
+    }
 }

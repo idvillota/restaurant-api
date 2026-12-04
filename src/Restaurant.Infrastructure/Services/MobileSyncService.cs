@@ -530,6 +530,7 @@ public sealed class MobileSyncService : IMobileSyncService
             "tarjeta" or "card" => PaymentMethod.Card,
             "transferencia" or "transfer" => PaymentMethod.Transfer,
             "otro" or "other" => PaymentMethod.Other,
+            "rappi" => PaymentMethod.Rappi,
             _ => PaymentMethod.Cash,
         };
 

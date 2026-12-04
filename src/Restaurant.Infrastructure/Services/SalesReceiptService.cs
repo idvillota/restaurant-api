@@ -191,6 +191,7 @@ public sealed class SalesReceiptService : ISalesReceiptService
             PaymentMethod.Card => "TARJETA",
             PaymentMethod.Transfer => "TRANSFERENCIA",
             PaymentMethod.Tiquetera => "TIQUETERA",
+            PaymentMethod.Rappi => "RAPPI",
             _ => "OTRO",
         };
 

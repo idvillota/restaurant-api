@@ -5,6 +5,7 @@ namespace Restaurant.Application.Features.Sales.Bills;
 
 public sealed class TenantSettingsDto
 {
+    public Guid TenantId { get; set; }
     public decimal MaxDiscountPercent { get; set; }
     public int OperationalDayCutoffHour { get; set; }
     public string TradeName { get; set; } = string.Empty;
@@ -58,8 +59,22 @@ public sealed class TenantSettingsDto
     /// <summary>When true, tenant can sell/redeem lunch ticket packs (tiqueteras).</summary>
     public bool TiqueterasEnabled { get; set; }
 
+    /// <summary>When true, checkout can use Rappi as a payment method.</summary>
+    public bool RappiPaymentsEnabled { get; set; }
+
     /// <summary>When true, barcode/QR capture and product labels are available.</summary>
     public bool BarcodesEnabled { get; set; } = true;
+
+    /// <summary>When true, this tenant sells at the counter: pay before kitchen, no tables.</summary>
+    public bool CounterServiceEnabled { get; set; }
+
+    /// <summary>When true, a counter tenant calls the guest with a puck instead of WhatsApp.</summary>
+    public bool CounterUsesPager { get; set; }
+
+    /// <summary>
+    /// When true, cashier views can show the typed shift name instead of the login email.
+    /// </summary>
+    public bool CashierNameOnShiftEnabled { get; set; }
 
     /// <summary>
     /// Populated after settings update when barcodes were enabled and missing product codes were filled.
@@ -149,7 +164,15 @@ public sealed class UpdateTenantSettingsDto
 
     public bool TiqueterasEnabled { get; set; }
 
+    public bool RappiPaymentsEnabled { get; set; }
+
     public bool BarcodesEnabled { get; set; } = true;
+
+    public bool CounterServiceEnabled { get; set; }
+
+    public bool CounterUsesPager { get; set; }
+
+    public bool CashierNameOnShiftEnabled { get; set; }
 
     [MaxLength(40)]
     public string? BreBKey { get; set; }
@@ -163,6 +186,7 @@ public sealed class PayableTableGroupDto
     public string TableCode { get; set; } = string.Empty;
     public string? Zone { get; set; }
     public bool IsDelivery { get; set; }
+    public bool IsCounterPickup { get; set; }
     public Guid? CustomerId { get; set; }
     public string? CustomerName { get; set; }
     public string? DeliveryAddress { get; set; }
@@ -283,6 +307,28 @@ public sealed class BillDto
     public string? ReceiptPdfRelativePath { get; set; }
     public string? ReceiptXmlRelativePath { get; set; }
     public IReadOnlyList<Guid> SalesOrderIds { get; set; } = [];
+}
+
+/// <summary>One paid (or voided) bill for reprint / archive lists.</summary>
+public sealed class PaidBillListItemDto
+{
+    public Guid Id { get; set; }
+    public string Number { get; set; } = string.Empty;
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public int DianConsecutiveNumber { get; set; }
+    public DateTime PaidAtUtc { get; set; }
+    public decimal Total { get; set; }
+    public string PaymentMethodsLabel { get; set; } = string.Empty;
+    public string? TableCodes { get; set; }
+    public bool HasReceiptPdf { get; set; }
+    public BillStatus Status { get; set; }
+    public string? VoidReason { get; set; }
+}
+
+public sealed class VoidPaidBillDto
+{
+    [MaxLength(500)]
+    public string? Reason { get; set; }
 }
 
 public sealed class BreBQrRequestDto

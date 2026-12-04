@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Restaurant.Api.Authorization;
 using Restaurant.Application.Authorization;
+using Restaurant.Application.Common;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Common.Models;
 using Restaurant.Application.Features.Catalog;
@@ -22,6 +23,23 @@ public sealed class ProductsController : ControllerBase
         [FromQuery] ListQuery query,
         CancellationToken cancellationToken = default) =>
         Ok(await _products.ListAsync(query, cancellationToken));
+
+    [HttpGet("stock-pdf")]
+    [RequireSalonCatalogProductsRead]
+    public async Task<IActionResult> DownloadStockPdf(
+        [FromQuery] bool includeInactive = false,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var pdf = await _products.BuildStockPdfAsync(includeInactive, cancellationToken);
+            return File(pdf, "application/pdf", $"stock-productos-{ColombiaTime.NowStamp("yyyy-MM-dd")}.pdf");
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
 
     [HttpGet("menu")]
     [RequireSalonCatalogProductsRead]
@@ -159,6 +177,14 @@ public sealed class ProductsController : ControllerBase
         {
             return Conflict(new { message = ex.Message });
         }
+    }
+
+    [HttpGet("{id:guid}/choices")]
+    [RequireSalonCatalogProductsRead]
+    public async Task<ActionResult<ChoiceComboDto>> GetChoices(Guid id, CancellationToken cancellationToken = default)
+    {
+        var combo = await _products.GetChoiceComboAsync(id, cancellationToken);
+        return combo is null ? NotFound() : Ok(combo);
     }
 
     [HttpGet("{id:guid}/bundle")]

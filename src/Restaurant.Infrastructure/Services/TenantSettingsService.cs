@@ -80,7 +80,11 @@ public sealed class TenantSettingsService : ITenantSettingsService
         }
 
         settings.TiqueterasEnabled = dto.TiqueterasEnabled;
+        settings.RappiPaymentsEnabled = dto.RappiPaymentsEnabled;
         settings.BarcodesEnabled = dto.BarcodesEnabled;
+        settings.CounterServiceEnabled = dto.CounterServiceEnabled;
+        settings.CounterUsesPager = dto.CounterUsesPager;
+        settings.CashierNameOnShiftEnabled = dto.CashierNameOnShiftEnabled;
         ApplyBreBKey(settings, dto);
 
         await SyncDianNextConsecutiveAsync(settings, cancellationToken);
@@ -195,6 +199,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
     private TenantSettingsDto Map(TenantSettings settings) =>
         new()
         {
+            TenantId = settings.TenantId,
             MaxDiscountPercent = settings.MaxDiscountPercent,
             OperationalDayCutoffHour = settings.OperationalDayCutoffHour,
             TradeName = settings.TradeName,
@@ -224,7 +229,11 @@ public sealed class TenantSettingsService : ITenantSettingsService
             SeparateVitrinaCafeSales = settings.SeparateVitrinaCafeSales,
             RequirePriorDayCloseBeforeNewShift = settings.RequirePriorDayCloseBeforeNewShift,
             TiqueterasEnabled = settings.TiqueterasEnabled,
+            RappiPaymentsEnabled = settings.RappiPaymentsEnabled,
             BarcodesEnabled = settings.BarcodesEnabled,
+            CounterServiceEnabled = settings.CounterServiceEnabled,
+            CounterUsesPager = settings.CounterUsesPager,
+            CashierNameOnShiftEnabled = settings.CashierNameOnShiftEnabled,
             BreBKey = settings.BreBKey,
             BreBKeyType = settings.BreBKeyType is { } keyType ? (int)keyType : null,
         };

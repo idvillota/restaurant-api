@@ -35,8 +35,14 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<IngredientMovement> IngredientMovements => Set<IngredientMovement>();
     public DbSet<ProductProductionDocument> ProductProductionDocuments => Set<ProductProductionDocument>();
     public DbSet<ProductProductionLine> ProductProductionLines => Set<ProductProductionLine>();
+    public DbSet<ProductMovementType> ProductMovementTypes => Set<ProductMovementType>();
+    public DbSet<ProductMovementDocument> ProductMovementDocuments => Set<ProductMovementDocument>();
+    public DbSet<ProductMovement> ProductMovements => Set<ProductMovement>();
     public DbSet<ProductIngredient> ProductIngredients => Set<ProductIngredient>();
     public DbSet<ProductBundleLine> ProductBundleLines => Set<ProductBundleLine>();
+    public DbSet<ComboGroup> ComboGroups => Set<ComboGroup>();
+    public DbSet<ComboGroupOption> ComboGroupOptions => Set<ComboGroupOption>();
+    public DbSet<SalesOrderLineChoice> SalesOrderLineChoices => Set<SalesOrderLineChoice>();
     public DbSet<Provider> Providers => Set<Provider>();
     public DbSet<Purchase> Purchases => Set<Purchase>();
     public DbSet<PurchaseLine> PurchaseLines => Set<PurchaseLine>();
@@ -161,6 +167,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.UnitPrice).HasPrecision(18, 2);
             e.Property(x => x.ManualCostPrice).HasPrecision(18, 2);
             e.Property(x => x.StockQuantity).HasPrecision(18, 4);
+            e.Property(x => x.MinimumStockQuantity).HasPrecision(18, 4);
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Barcode).HasMaxLength(64);
             e.Property(x => x.ImagePath).HasMaxLength(260);
@@ -249,6 +256,46 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => new { x.ProductProductionDocumentId, x.ProductId }).IsUnique();
         });
 
+        modelBuilder.Entity<ProductMovementType>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Description).HasMaxLength(2000);
+            e.HasIndex(x => new { x.TenantId, x.Name });
+        });
+
+        modelBuilder.Entity<ProductMovementDocument>(e =>
+        {
+            e.HasOne(x => x.MovementType)
+                .WithMany(x => x.Documents)
+                .HasForeignKey(x => x.ProductMovementTypeId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.DocumentNumber).HasMaxLength(100);
+            e.Property(x => x.Notes).HasMaxLength(2000);
+            e.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
+            e.HasIndex(x => new { x.TenantId, x.DocumentNumber });
+        });
+
+        modelBuilder.Entity<ProductMovement>(e =>
+        {
+            e.HasOne(x => x.Document)
+                .WithMany(x => x.Lines)
+                .HasForeignKey(x => x.ProductMovementDocumentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Product)
+                .WithMany()
+                .HasForeignKey(x => x.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.StockQuantitySnapshot).HasPrecision(18, 4);
+            e.Property(x => x.UnitCostSnapshot).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.TenantId, x.ProductId });
+            e.HasIndex(x => new { x.ProductMovementDocumentId, x.ProductId }).IsUnique();
+        });
+
         modelBuilder.Entity<ProductIngredient>(e =>
         {
             e.HasOne(x => x.Product).WithMany(x => x.ProductIngredients).HasForeignKey(x => x.ProductId);
@@ -334,6 +381,12 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.DeliveryPhone).HasMaxLength(40);
             e.Property(x => x.DeliveryAddress).HasMaxLength(300);
             e.Property(x => x.IsDelivery).HasDefaultValue(false);
+            e.Property(x => x.IsCounterPickup).HasDefaultValue(false);
+            e.Property(x => x.CounterCustomerName).HasMaxLength(200);
+            e.Property(x => x.CounterPhone).HasMaxLength(20);
+            e.Property(x => x.CounterUsesPager).HasDefaultValue(false);
+            e.Property(x => x.CounterPagerNumber).HasMaxLength(4);
+            e.Property(x => x.CounterNotificationError).HasMaxLength(300);
             e.HasIndex(x => new { x.TenantId, x.DiningTableId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.ClosedAtUtc });
@@ -352,6 +405,46 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Notes).HasMaxLength(500);
             e.HasIndex(x => new { x.TenantId, x.CreatedAtUtc });
             e.HasIndex(x => new { x.SalesOrderId, x.SentToKitchenAtUtc });
+        });
+
+        modelBuilder.Entity<ComboGroup>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(80);
+            e.HasOne(x => x.Product)
+                .WithMany()
+                .HasForeignKey(x => x.ProductId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ProductId, x.SortOrder });
+        });
+
+        modelBuilder.Entity<ComboGroupOption>(e =>
+        {
+            e.HasOne(x => x.ComboGroup)
+                .WithMany(x => x.Options)
+                .HasForeignKey(x => x.ComboGroupId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Product)
+                .WithMany()
+                .HasForeignKey(x => x.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.ComboGroupId, x.ProductId }).IsUnique();
+        });
+
+        modelBuilder.Entity<SalesOrderLineChoice>(e =>
+        {
+            e.HasOne(x => x.SalesOrderLine)
+                .WithMany(x => x.Choices)
+                .HasForeignKey(x => x.SalesOrderLineId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Group)
+                .WithMany()
+                .HasForeignKey(x => x.ComboGroupId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Product)
+                .WithMany()
+                .HasForeignKey(x => x.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.SalesOrderLineId, x.ComboGroupId }).IsUnique();
         });
 
         modelBuilder.Entity<SalesOrderLineExcludedIngredient>(e =>
@@ -400,6 +493,7 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.HasOne(x => x.CashierUser).WithMany().HasForeignKey(x => x.CashierUserId);
             e.Property(x => x.OpeningFloat).HasPrecision(18, 2);
+            e.Property(x => x.CashierDisplayName).HasMaxLength(120);
             e.Property(x => x.ExpectedCash).HasPrecision(18, 2);
             e.Property(x => x.CountedCash).HasPrecision(18, 2);
             e.Property(x => x.ClosingNotes).HasMaxLength(500);
@@ -462,12 +556,14 @@ public sealed class ApplicationDbContext : DbContext
         {
             e.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId);
             e.HasOne(x => x.CashierShift).WithMany().HasForeignKey(x => x.CashierShiftId);
+            e.HasOne(x => x.VoidedByUser).WithMany().HasForeignKey(x => x.VoidedByUserId);
             e.Property(x => x.Number).HasMaxLength(40);
             e.Property(x => x.ProcessedByDisplayName).HasMaxLength(200);
             e.Property(x => x.TableCodesSnapshot).HasMaxLength(200);
             e.Property(x => x.OrderNumbersSnapshot).HasMaxLength(500);
             e.Property(x => x.ReceiptPdfRelativePath).HasMaxLength(500);
             e.Property(x => x.ReceiptXmlRelativePath).HasMaxLength(500);
+            e.Property(x => x.VoidReason).HasMaxLength(500);
             e.Property(x => x.Subtotal).HasPrecision(18, 2);
             e.Property(x => x.DiscountAmount).HasPrecision(18, 2);
             e.Property(x => x.DiscountPercent).HasPrecision(5, 2);
@@ -479,6 +575,7 @@ public sealed class ApplicationDbContext : DbContext
                 .IsUnique()
                 .HasFilter("\"DianConsecutiveNumber\" > 0");
             e.HasIndex(x => new { x.TenantId, x.PaidAtUtc });
+            e.HasIndex(x => x.VoidedByUserId);
         });
 
         modelBuilder.Entity<BillLine>(e =>
@@ -592,10 +689,25 @@ public sealed class ApplicationDbContext : DbContext
         modelBuilder.Entity<ProductProductionLine>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
+        modelBuilder.Entity<ProductMovementType>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ProductMovementDocument>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ProductMovement>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
         modelBuilder.Entity<ProductIngredient>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<ProductBundleLine>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ComboGroup>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<ComboGroupOption>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<Provider>().HasQueryFilter(e =>
@@ -629,6 +741,9 @@ public sealed class ApplicationDbContext : DbContext
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<SalesOrderLineExcludedIngredient>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<SalesOrderLineChoice>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<TenantSettings>().HasQueryFilter(e =>
