@@ -83,6 +83,11 @@ public class TenantSettings : ITenantScoped
     public ThermalPaperWidthMm ThermalPaperWidthMm { get; set; } = ThermalPaperWidthMm.Mm58;
 
     /// <summary>
+    /// Relative font size for kitchen comanda PDFs. Default Normal.
+    /// </summary>
+    public KitchenTicketFontSize KitchenTicketFontSize { get; set; } = KitchenTicketFontSize.Normal;
+
+    /// <summary>
     /// When true, cierre lists Vitrina Café apart from general ventas.
     /// Default false; enable per tenant (Nuestro Café).
     /// </summary>

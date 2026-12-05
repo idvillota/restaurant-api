@@ -14,12 +14,14 @@ internal static class QuestPdfKitchenTicketDocument
         var width = ThermalPaperWidth.Normalize(ticket.PaperWidthMm);
         var widthMm = ThermalPaperWidth.ToMillimetres(width);
         var narrow = ThermalPaperWidth.IsNarrow(width);
+        var scale = KitchenTicketFont.Scale(KitchenTicketFont.Normalize(ticket.FontSize));
         var marginH = narrow ? 3f : 4f;
-        var titleSize = narrow ? 12f : 14f;
-        var lineQtySize = narrow ? 10f : 11f;
-        var lineNameSize = narrow ? 9f : 10f;
-        var metaSize = narrow ? 7f : 8f;
-        var defaultSize = narrow ? 8f : 9f;
+        var titleSize = (narrow ? 12f : 14f) * scale;
+        var lineQtySize = (narrow ? 10f : 11f) * scale;
+        var lineNameSize = (narrow ? 9f : 10f) * scale;
+        var metaSize = (narrow ? 7f : 8f) * scale;
+        var defaultSize = (narrow ? 8f : 9f) * scale;
+        var cancelBannerSize = (narrow ? 11f : 12f) * scale;
         var sentLocal = ColombiaTime.ToBogota(ticket.SentAtUtc);
 
         return Document.Create(document =>
@@ -62,7 +64,7 @@ internal static class QuestPdfKitchenTicketDocument
 
                         if (ticket.IsCancellation)
                         {
-                            column.Item().AlignCenter().Text("*** ANULACIÓN ***").Bold().FontSize(narrow ? 11 : 12);
+                            column.Item().AlignCenter().Text("*** ANULACIÓN ***").Bold().FontSize(cancelBannerSize);
                         }
 
                         if (!string.IsNullOrWhiteSpace(ticket.PrinterStationName))

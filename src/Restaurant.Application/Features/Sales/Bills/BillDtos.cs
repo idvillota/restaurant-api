@@ -47,6 +47,9 @@ public sealed class TenantSettingsDto
     /// <summary>Thermal paper width in mm: 58 (narrow) or 80.</summary>
     public int ThermalPaperWidthMm { get; set; } = 58;
 
+    /// <summary>0 Normal (default), 1 Large — kitchen comanda PDF type size.</summary>
+    public int KitchenTicketFontSize { get; set; }
+
     /// <summary>When true, cierre splits Vitrina Café out of general ventas.</summary>
     public bool SeparateVitrinaCafeSales { get; set; }
 
@@ -157,6 +160,10 @@ public sealed class UpdateTenantSettingsDto
 
     /// <summary>58 or 80. Other values normalize to 58.</summary>
     public int ThermalPaperWidthMm { get; set; } = 58;
+
+    /// <summary>0 Normal, 1 Large. Other values normalize to Normal.</summary>
+    [Range(0, 1)]
+    public int KitchenTicketFontSize { get; set; }
 
     public bool SeparateVitrinaCafeSales { get; set; }
 

@@ -2318,6 +2318,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<int>("KitchenTicketFontSize")
+                        .HasColumnType("integer");
+
                     b.Property<int>("KitchenTicketPrintMode")
                         .HasColumnType("integer");
 
