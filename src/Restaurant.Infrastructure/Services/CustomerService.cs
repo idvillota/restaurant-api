@@ -80,6 +80,30 @@ public sealed class CustomerService : ICustomerService
         return _mapper.Map<IReadOnlyList<CustomerDto>>(found);
     }
 
+    public async Task<IReadOnlyList<CustomerDto>> FindByNameAsync(
+        string name,
+        CancellationToken cancellationToken = default)
+    {
+        var term = name.Trim();
+        if (term.Length < 3)
+            return [];
+
+        var matches = await _customers.Query()
+            .AsNoTracking()
+            .Where(c => EF.Functions.ILike(c.Name, EfTextSearch.LikePattern(term)))
+            .OrderByDescending(c => c.IsActive)
+            .ThenBy(c => c.Name)
+            .Take(20)
+            .ToListAsync(cancellationToken);
+
+        var found = matches
+            .Where(c => !CustomerTaxId.IsConsumidorFinal(CustomerTaxId.Normalize(c.TaxId)))
+            .Take(10)
+            .ToList();
+
+        return _mapper.Map<IReadOnlyList<CustomerDto>>(found);
+    }
+
     public async Task<CustomerDto> CreateAsync(CreateCustomerDto dto, CancellationToken cancellationToken = default)
     {
         var month = dto.BirthMonth;

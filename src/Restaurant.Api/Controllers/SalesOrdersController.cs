@@ -37,18 +37,27 @@ public sealed class SalesOrdersController : ControllerBase
     }
 
     [HttpGet("delivery-customers")]
-    public async Task<ActionResult<CustomerDto>> FindDeliveryCustomer(
+    public async Task<IActionResult> FindDeliveryCustomer(
         [FromQuery] string? taxId,
+        [FromQuery] string? name,
         CancellationToken cancellationToken = default)
     {
         var normalized = CustomerTaxId.Normalize(taxId);
-        if (normalized is null)
-            return BadRequest(new { message = "Indique el número de documento." });
-        if (CustomerTaxId.IsConsumidorFinal(normalized))
-            return Conflict(new { message = "No use consumidor final para un domicilio." });
+        if (normalized is not null)
+        {
+            if (CustomerTaxId.IsConsumidorFinal(normalized))
+                return Conflict(new { message = "No use consumidor final para un domicilio." });
 
-        var item = await _customers.FindByTaxIdAsync(normalized, cancellationToken);
-        return item is null ? NotFound() : Ok(item);
+            var item = await _customers.FindByTaxIdAsync(normalized, cancellationToken);
+            return item is null ? NotFound() : Ok(item);
+        }
+
+        var term = name?.Trim() ?? string.Empty;
+        if (term.Length < 3)
+            return BadRequest(new { message = "Indique el documento o al menos 3 letras del nombre." });
+
+        var matches = await _customers.FindByNameAsync(term, cancellationToken);
+        return Ok(matches);
     }
 
     [HttpPost("delivery")]
