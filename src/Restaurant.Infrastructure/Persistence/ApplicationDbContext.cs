@@ -17,6 +17,7 @@ public sealed class ApplicationDbContext : DbContext
 
     public DbSet<Tenant> Tenants => Set<Tenant>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
     public DbSet<TenantUser> TenantUsers => Set<TenantUser>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<Feature> Features => Set<Feature>();
@@ -75,6 +76,14 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => x.NormalizedEmail).IsUnique();
             e.Property(x => x.Email).HasMaxLength(320);
             e.Property(x => x.NormalizedEmail).HasMaxLength(320);
+        });
+
+        modelBuilder.Entity<PasswordResetToken>(e =>
+        {
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.ExpiresAtUtc });
         });
 
         modelBuilder.Entity<Tenant>(e =>

@@ -135,6 +135,51 @@ public sealed class AuthController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// Always returns 200 with the same message (no email enumeration). Sends a reset link when the account exists.
+    /// </summary>
+    [AllowAnonymous]
+    [EnableRateLimiting(AuthRateLimiting.ForgotPasswordPolicy)]
+    [HttpPost("forgot-password")]
+    public async Task<ActionResult<ForgotPasswordResultDto>> ForgotPassword(
+        [FromBody] ForgotPasswordDto dto,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+            return ValidationProblem(ModelState);
+
+        try
+        {
+            var result = await _authService.RequestPasswordResetAsync(dto, cancellationToken);
+            return Ok(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting(AuthRateLimiting.ResetPasswordPolicy)]
+    [HttpPost("reset-password")]
+    public async Task<ActionResult<object>> ResetPassword(
+        [FromBody] ResetPasswordDto dto,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+            return ValidationProblem(ModelState);
+
+        try
+        {
+            await _authService.ResetPasswordAsync(dto, cancellationToken);
+            return Ok(new { message = "Contraseña actualizada. Ya puede iniciar sesión." });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     private static string MapLoginErrorMessage(string message) =>
         message switch
         {

@@ -12,4 +12,14 @@ public interface IAuthService
 
     /// <summary>Platform admin only: issue a new token for another membership (no password).</summary>
     Task<AuthResponseDto> SwitchTenantAsync(SwitchTenantDto dto, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Always completes without revealing whether the email exists. Sends a one-time reset link when it does.
+    /// </summary>
+    Task<ForgotPasswordResultDto> RequestPasswordResetAsync(
+        ForgotPasswordDto dto,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Consumes a valid reset token and sets a new password hash.</summary>
+    Task ResetPasswordAsync(ResetPasswordDto dto, CancellationToken cancellationToken = default);
 }
