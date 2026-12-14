@@ -36,6 +36,8 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<IngredientMovement> IngredientMovements => Set<IngredientMovement>();
     public DbSet<ProductProductionDocument> ProductProductionDocuments => Set<ProductProductionDocument>();
     public DbSet<ProductProductionLine> ProductProductionLines => Set<ProductProductionLine>();
+    public DbSet<IngredientProductionDocument> IngredientProductionDocuments => Set<IngredientProductionDocument>();
+    public DbSet<IngredientProductionLine> IngredientProductionLines => Set<IngredientProductionLine>();
     public DbSet<ProductMovementType> ProductMovementTypes => Set<ProductMovementType>();
     public DbSet<ProductMovementDocument> ProductMovementDocuments => Set<ProductMovementDocument>();
     public DbSet<ProductMovement> ProductMovements => Set<ProductMovement>();
@@ -195,6 +197,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.UnitCost).HasPrecision(18, 4);
             e.Property(x => x.StockQuantity).HasPrecision(18, 4);
             e.Property(x => x.ReorderLevel).HasPrecision(18, 4);
+            e.Property(x => x.StockIntake).HasConversion<int>();
         });
 
         modelBuilder.Entity<IngredientMovementType>(e =>
@@ -263,6 +266,34 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.StockQuantitySnapshot).HasPrecision(18, 4);
             e.HasIndex(x => new { x.TenantId, x.ProductId });
             e.HasIndex(x => new { x.ProductProductionDocumentId, x.ProductId }).IsUnique();
+        });
+
+        modelBuilder.Entity<IngredientProductionDocument>(e =>
+        {
+            e.HasOne(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.DocumentNumber).HasMaxLength(100);
+            e.Property(x => x.Notes).HasMaxLength(2000);
+            e.HasIndex(x => new { x.TenantId, x.OccurredAtUtc });
+            e.HasIndex(x => new { x.TenantId, x.DocumentNumber });
+        });
+
+        modelBuilder.Entity<IngredientProductionLine>(e =>
+        {
+            e.HasOne(x => x.Document)
+                .WithMany(x => x.Lines)
+                .HasForeignKey(x => x.IngredientProductionDocumentId)
+                .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Ingredient)
+                .WithMany()
+                .HasForeignKey(x => x.IngredientId)
+                .OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Quantity).HasPrecision(18, 4);
+            e.Property(x => x.StockQuantitySnapshot).HasPrecision(18, 4);
+            e.HasIndex(x => new { x.TenantId, x.IngredientId });
+            e.HasIndex(x => new { x.IngredientProductionDocumentId, x.IngredientId }).IsUnique();
         });
 
         modelBuilder.Entity<ProductMovementType>(e =>
@@ -696,6 +727,12 @@ public sealed class ApplicationDbContext : DbContext
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<ProductProductionLine>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<IngredientProductionDocument>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<IngredientProductionLine>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<ProductMovementType>().HasQueryFilter(e =>

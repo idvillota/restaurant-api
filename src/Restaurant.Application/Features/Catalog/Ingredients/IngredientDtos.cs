@@ -13,6 +13,7 @@ public sealed class IngredientDto
     public decimal? UnitCost { get; set; }
     public decimal? StockQuantity { get; set; }
     public decimal? ReorderLevel { get; set; }
+    public IngredientStockIntake StockIntake { get; set; }
     public bool IsActive { get; set; }
 }
 
@@ -33,6 +34,8 @@ public sealed class CreateIngredientDto
 
     [Range(0, double.MaxValue)]
     public decimal? UnitCost { get; set; }
+
+    public IngredientStockIntake StockIntake { get; set; } = IngredientStockIntake.Purchase;
 }
 
 public sealed class UpdateIngredientDto
@@ -49,6 +52,8 @@ public sealed class UpdateIngredientDto
 
     [Range(0, double.MaxValue)]
     public decimal? ReorderLevel { get; set; }
+
+    public IngredientStockIntake StockIntake { get; set; } = IngredientStockIntake.Purchase;
 
     public bool IsActive { get; set; } = true;
 }

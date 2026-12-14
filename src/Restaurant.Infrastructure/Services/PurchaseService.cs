@@ -5,6 +5,7 @@ using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Common.Models;
 using Restaurant.Application.Features.Procurement.Purchases;
 using Restaurant.Domain.Entities;
+using Restaurant.Domain.Enums;
 using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 
@@ -173,6 +174,10 @@ public sealed class PurchaseService : IPurchaseService
             foreach (var line in lines)
             {
                 var ingredient = ingredientById[line.IngredientId];
+                if (ingredient.StockIntake == IngredientStockIntake.Production)
+                    throw new InvalidOperationException(
+                        $"«{ingredient.Name}» se recarga por producción, no por compra.");
+
                 var previousQuantity = ingredient.StockQuantity;
                 var previousUnitCost = ingredient.UnitCost;
                 ingredient.UnitCost = InventoryCosting.ComputeWeightedAverageUnitCost(
