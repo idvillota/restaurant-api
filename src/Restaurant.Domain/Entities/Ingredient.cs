@@ -12,6 +12,10 @@ public class Ingredient : EntityBase, ITenantScoped
     public decimal? UnitCost { get; set; }
     public decimal? StockQuantity { get; set; }
     public decimal? ReorderLevel { get; set; }
+
+    /// <summary>Purchase (default) or in-house production. Sales still deduct via recipes.</summary>
+    public IngredientStockIntake StockIntake { get; set; } = IngredientStockIntake.Purchase;
+
     public bool IsActive { get; set; } = true;
 
     public IngredientCategory IngredientCategory { get; set; } = null!;

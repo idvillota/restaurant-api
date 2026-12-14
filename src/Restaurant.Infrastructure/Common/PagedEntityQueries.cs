@@ -55,6 +55,10 @@ internal static class PagedEntityQueries
             ListQueryHelpers.TryParseBool(activeRaw, out var isActive))
             query = query.Where(i => i.IsActive == isActive);
 
+        if (q.FilterValue("stockIntake") is { } intakeRaw &&
+            Enum.TryParse<IngredientStockIntake>(intakeRaw, true, out var intake))
+            query = query.Where(i => i.StockIntake == intake);
+
         return ApplyIngredientSort(query, q);
     }
 
@@ -151,6 +155,52 @@ internal static class PagedEntityQueries
         }
 
         return ApplyProductProductionDocumentSort(query, q);
+    }
+
+    public static IQueryable<IngredientProductionDocument> ShapeIngredientProductionDocuments(
+        IQueryable<IngredientProductionDocument> query,
+        ListQuery q)
+    {
+        query = query
+            .Include(d => d.CreatedByUser)
+            .Include(d => d.Lines)
+            .ThenInclude(l => l.Ingredient);
+
+        var search = ListQueryHelpers.SearchTerm(q);
+        if (search.Length > 0)
+        {
+            query = query.Where(d =>
+                EF.Functions.ILike(d.DocumentNumber, EfTextSearch.LikePattern(search)) ||
+                (d.Notes != null && EF.Functions.ILike(d.Notes, EfTextSearch.LikePattern(search))) ||
+                EF.Functions.ILike(d.CreatedByUser.Email, EfTextSearch.LikePattern(search)) ||
+                d.Lines.Any(l => EF.Functions.ILike(l.Ingredient.Name, EfTextSearch.LikePattern(search))));
+        }
+
+        if (q.FilterValue("documentNumber") is { } documentNumber)
+            query = query.Where(d => EF.Functions.ILike(d.DocumentNumber, EfTextSearch.LikePattern(documentNumber)));
+
+        if (TryParseCalendarDate(q.FilterValue("from"), out var fromIng))
+        {
+            var startUtc = ColombiaTime.StartOfDayUtc(fromIng);
+            query = query.Where(d => d.OccurredAtUtc >= startUtc);
+        }
+
+        if (TryParseCalendarDate(q.FilterValue("to"), out var toIng))
+        {
+            var endExclusiveUtc = ColombiaTime.StartOfDayUtc(toIng.AddDays(1));
+            query = query.Where(d => d.OccurredAtUtc < endExclusiveUtc);
+        }
+
+        var descIng = string.Equals(q.SortDir, "desc", StringComparison.OrdinalIgnoreCase);
+        return (q.SortBy?.Trim().ToLowerInvariant()) switch
+        {
+            "documentnumber" => descIng
+                ? query.OrderByDescending(d => d.DocumentNumber).ThenByDescending(d => d.OccurredAtUtc)
+                : query.OrderBy(d => d.DocumentNumber).ThenByDescending(d => d.OccurredAtUtc),
+            _ => descIng
+                ? query.OrderByDescending(d => d.OccurredAtUtc).ThenByDescending(d => d.DocumentNumber)
+                : query.OrderBy(d => d.OccurredAtUtc).ThenByDescending(d => d.DocumentNumber),
+        };
     }
 
     public static IQueryable<ProductMovementType> ShapeProductMovementTypes(
@@ -604,6 +654,7 @@ internal static class PagedEntityQueries
             "unitcost" => desc ? query.OrderByDescending(i => i.UnitCost) : query.OrderBy(i => i.UnitCost),
             "stockquantity" => desc ? query.OrderByDescending(i => i.StockQuantity) : query.OrderBy(i => i.StockQuantity),
             "reorderlevel" => desc ? query.OrderByDescending(i => i.ReorderLevel) : query.OrderBy(i => i.ReorderLevel),
+            "stockintake" => desc ? query.OrderByDescending(i => i.StockIntake) : query.OrderBy(i => i.StockIntake),
             "isactive" => desc ? query.OrderByDescending(i => i.IsActive) : query.OrderBy(i => i.IsActive),
             _ => desc ? query.OrderByDescending(i => i.Name) : query.OrderBy(i => i.Name),
         };
