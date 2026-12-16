@@ -2101,6 +2101,11 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId", "DiningTableId", "Status");
 
+                    b.HasIndex("TenantId", "DiningTableId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_SalesOrders_OneOpenPerTable")
+                        .HasFilter("\"DiningTableId\" IS NOT NULL AND \"Status\" IN (0, 1)");
+
                     b.ToTable("SalesOrders");
                 });
 

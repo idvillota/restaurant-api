@@ -424,7 +424,9 @@ public sealed class MobileSyncService : IMobileSyncService
             var created = await _orders.StartOrderForTableAsync(tableId, cancellationToken);
             return await OpenOrderQuery().FirstAsync(order => order.Id == created.Id, cancellationToken);
         }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("already has an active order", StringComparison.Ordinal))
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("already has an active order", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("pedido activo", StringComparison.OrdinalIgnoreCase))
         {
             return await OpenOrderQuery().FirstAsync(order => order.DiningTableId == tableId, cancellationToken);
         }

@@ -1,6 +1,7 @@
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Restaurant.Application.Common;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Features.Crm.Customers;
@@ -16,6 +17,9 @@ namespace Restaurant.Infrastructure.Services;
 
 public sealed class SalesOrderService : ISalesOrderService
 {
+    /// <summary>Postgres partial unique index enforcing one Draft/Open order per table.</summary>
+    internal const string OneOpenPerTableIndexName = "UX_SalesOrders_OneOpenPerTable";
+
     private readonly IRepository<SalesOrder> _orders;
     private readonly IRepository<SalesOrderLine> _lines;
     private readonly IRepository<SalesOrderLineExcludedIngredient> _excluded;
@@ -98,6 +102,7 @@ public sealed class SalesOrderService : ISalesOrderService
                 o.DiningTableId,
                 o.Number,
                 o.Total,
+                o.OpenedAtUtc,
                 o.IsDelivery,
                 o.DeliveryCustomerName,
                 o.DeliveryAddress,
@@ -116,9 +121,19 @@ public sealed class SalesOrderService : ISalesOrderService
                 .Select(g => new { OrderId = g.Key, Count = g.Count() })
                 .ToDictionaryAsync(x => x.OrderId, x => x.Count, cancellationToken);
 
-        var orderByTable = openOrders
-            .Where(o => o.DiningTableId.HasValue)
-            .ToDictionary(o => o.DiningTableId!.Value);
+        // Prefer newest OpenedAtUtc (then Id) when bad data has multiple Draft/Open rows per table.
+        // Never ToDictionary on DiningTableId alone — duplicates used to 500 the floor list.
+        var orderByTable = ActiveTableOrderSelection.PickNewestPerTable(
+            openOrders.Where(o => o.DiningTableId.HasValue),
+            o => o.DiningTableId!.Value,
+            o => o.OpenedAtUtc,
+            o => o.Id,
+            onDuplicates: (tableId, orderIdsForTable) =>
+                _logger?.LogWarning(
+                    "Multiple active sales orders for DiningTableId {DiningTableId} (tenant {TenantId}); using newest OpenedAtUtc. OrderIds: {OrderIds}",
+                    tableId,
+                    _tenantContext.TenantId,
+                    string.Join(", ", orderIdsForTable)));
 
         return tables
             .Select(t =>
@@ -201,7 +216,9 @@ public sealed class SalesOrderService : ISalesOrderService
         };
 
         await _orders.AddAsync(order, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await SaveChangesProtectingActiveTableOrderAsync(
+            "This table already has an active order.",
+            cancellationToken);
 
         return (await GetByIdAsync(orderId, cancellationToken))!;
     }
@@ -243,7 +260,9 @@ public sealed class SalesOrderService : ISalesOrderService
         };
 
         await _orders.AddAsync(order, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await SaveChangesProtectingActiveTableOrderAsync(
+            "No hay cupos de domicilio disponibles. Intente de nuevo.",
+            cancellationToken);
         return (await GetByIdAsync(orderId, cancellationToken))!;
     }
 
@@ -772,7 +791,9 @@ public sealed class SalesOrderService : ISalesOrderService
                 _tables.Update(targetTable);
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await SaveChangesProtectingActiveTableOrderAsync(
+                "La mesa de destino ya tiene un pedido activo.",
+                cancellationToken);
 
             return new RelocateOrderResultDto
             {
@@ -797,7 +818,9 @@ public sealed class SalesOrderService : ISalesOrderService
             _tables.Update(targetTable);
         }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await SaveChangesProtectingActiveTableOrderAsync(
+            "La mesa de destino ya tiene un pedido activo.",
+            cancellationToken);
 
         return new RelocateOrderResultDto
         {
@@ -1720,6 +1743,41 @@ public sealed class SalesOrderService : ISalesOrderService
         if (day.ClosureStatus == DailyClosureStatus.Closed)
             throw new InvalidOperationException(
                 "El día operativo está cerrado. Tras el cierre diario, el sistema pasa al siguiente día operativo: abra un turno de caja antes de tomar pedidos o cobrar.");
+    }
+
+    /// <summary>
+    /// Maps Postgres unique violations on <see cref="OneOpenPerTableIndexName"/> to
+    /// <see cref="InvalidOperationException"/> so controllers return HTTP 409.
+    /// </summary>
+    private async Task SaveChangesProtectingActiveTableOrderAsync(
+        string conflictMessage,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsOneOpenPerTableUniqueViolation(ex))
+        {
+            throw new InvalidOperationException(conflictMessage, ex);
+        }
+    }
+
+    internal static bool IsOneOpenPerTableUniqueViolation(DbUpdateException ex)
+    {
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is not PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg)
+                continue;
+
+            if (string.Equals(pg.ConstraintName, OneOpenPerTableIndexName, StringComparison.Ordinal))
+                return true;
+
+            if (pg.MessageText.Contains(OneOpenPerTableIndexName, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     private void SetTableAvailable(DiningTable table)
