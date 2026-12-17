@@ -37,7 +37,7 @@ public sealed class BreBQrService : IBreBQrService
         if (string.IsNullOrWhiteSpace(settings.TradeName) || string.IsNullOrWhiteSpace(settings.City))
             throw new InvalidOperationException("Configura el nombre comercial y la ciudad del local para generar el QR.");
 
-        var reference = Guid.NewGuid().ToString("N")[..10];
+        var reference = Guid.NewGuid().ToString("N")[..16];
         var payload = BreBQrPayload.Build(new BreBQrInput(
             settings.BreBKey,
             keyType,
