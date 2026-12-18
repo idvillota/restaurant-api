@@ -38,7 +38,7 @@ public static class BreBQrPayload
 
         var body = new StringBuilder();
         Append(body, "00", "01");
-        Append(body, "01", "11");
+        Append(body, "01", "12");
         AppendTemplate(body, "26", ("00", "CO.COM.ACH.LLA"), (keyTag, key));
         AppendTemplate(body, "49", ("00", "CO.COM.ACH.RED"), ("01", "ACH"));
         AppendTemplate(body, "50", ("00", "CO.COM.ACH.CU"), ("01", key));
@@ -51,7 +51,7 @@ public static class BreBQrPayload
         if (postal is not null)
             Append(body, "61", postal);
         AppendTemplate(body, "62", ("07", "0000"), ("08", "00"));
-        AppendTemplate(body, "80", ("00", "CO.COM.ACH.CANAL"), ("01", "POS"));
+        AppendTemplate(body, "80", ("00", "CO.COM.ACH.CANAL"), ("01", "APP"));
         AppendTemplate(body, "81", ("00", "CO.COM.ACH.CIVA"), ("01", "02"));
         AppendTemplate(body, "82", ("00", "CO.COM.ACH.IVA"), ("01", "0"));
         AppendTemplate(body, "83", ("00", "CO.COM.ACH.BASE"), ("01", "0"));
