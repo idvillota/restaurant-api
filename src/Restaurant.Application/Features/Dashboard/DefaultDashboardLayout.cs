@@ -55,7 +55,7 @@ public static class DefaultDashboardLayout
                     X = 0,
                     Y = 6,
                     W = 8,
-                    H = 4,
+                    H = 6,
                     Config = new Dictionary<string, System.Text.Json.JsonElement>
                     {
                         ["days"] = System.Text.Json.JsonSerializer.SerializeToElement(7),
@@ -79,7 +79,7 @@ public static class DefaultDashboardLayout
                     Id = "operational-sales-detail",
                     WidgetType = "operational_sales_detail",
                     X = 0,
-                    Y = 10,
+                    Y = 12,
                     W = 6,
                     H = 4,
                 },

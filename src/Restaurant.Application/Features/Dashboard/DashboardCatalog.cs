@@ -38,9 +38,9 @@ public static class DashboardCatalog
             Category = "Reportes",
             RequiredPermission = FeatureCodes.ReportsSalesByDate,
             DefaultWidth = 8,
-            DefaultHeight = 4,
+            DefaultHeight = 6,
             MinWidth = 4,
-            MinHeight = 3,
+            MinHeight = 4,
         },
         new()
         {
