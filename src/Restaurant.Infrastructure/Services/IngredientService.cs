@@ -64,6 +64,7 @@ public sealed class IngredientService : IIngredientService
             UnitCost = dto.UnitCost is > 0 ? dto.UnitCost : null,
             StockQuantity = null,
             ReorderLevel = dto.ReorderLevel,
+            StockIntake = dto.StockIntake,
             IsActive = true,
         };
 
@@ -97,6 +98,7 @@ public sealed class IngredientService : IIngredientService
         entity.Name = name;
         entity.Unit = dto.Unit!.Value;
         entity.ReorderLevel = dto.ReorderLevel;
+        entity.StockIntake = dto.StockIntake;
         entity.IsActive = dto.IsActive;
 
         _ingredients.Update(entity);

@@ -67,6 +67,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
         settings.AutoGeneratePurchaseBillNumbers = dto.AutoGeneratePurchaseBillNumbers;
         settings.KitchenTicketPrintMode = NormalizePrintMode(dto.KitchenTicketPrintMode);
         settings.ThermalPaperWidthMm = ThermalPaperWidth.Normalize(dto.ThermalPaperWidthMm);
+        settings.KitchenTicketFontSize = KitchenTicketFont.Normalize(dto.KitchenTicketFontSize);
         settings.SeparateVitrinaCafeSales = dto.SeparateVitrinaCafeSales;
         settings.RequirePriorDayCloseBeforeNewShift = dto.RequirePriorDayCloseBeforeNewShift;
         if (settings.TiqueterasEnabled && !dto.TiqueterasEnabled)
@@ -162,6 +163,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
             AutoGeneratePurchaseBillNumbers = false,
             KitchenTicketPrintMode = KitchenTicketPrintMode.Always,
             ThermalPaperWidthMm = ThermalPaperWidthMm.Mm58,
+            KitchenTicketFontSize = KitchenTicketFontSize.Normal,
             SeparateVitrinaCafeSales = false,
             BarcodesEnabled = true,
         };
@@ -226,6 +228,7 @@ public sealed class TenantSettingsService : ITenantSettingsService
             AutoGeneratePurchaseBillNumbers = settings.AutoGeneratePurchaseBillNumbers,
             KitchenTicketPrintMode = (int)settings.KitchenTicketPrintMode,
             ThermalPaperWidthMm = (int)ThermalPaperWidth.Normalize((int)settings.ThermalPaperWidthMm),
+            KitchenTicketFontSize = (int)KitchenTicketFont.Normalize((int)settings.KitchenTicketFontSize),
             SeparateVitrinaCafeSales = settings.SeparateVitrinaCafeSales,
             RequirePriorDayCloseBeforeNewShift = settings.RequirePriorDayCloseBeforeNewShift,
             TiqueterasEnabled = settings.TiqueterasEnabled,

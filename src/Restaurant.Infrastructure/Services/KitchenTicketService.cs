@@ -128,7 +128,7 @@ public sealed class KitchenTicketService : IKitchenTicketService
                 });
         }
 
-        var paperWidthMm = await ResolvePaperWidthMmAsync(cancellationToken);
+        var (paperWidthMm, fontSize) = await ResolveTicketLayoutAsync(cancellationToken);
 
         return new KitchenTicketModel
         {
@@ -147,21 +147,28 @@ public sealed class KitchenTicketService : IKitchenTicketService
             SentAtUtc = DateTime.UtcNow,
             Lines = lines,
             PaperWidthMm = paperWidthMm,
+            FontSize = fontSize,
         };
     }
 
-    private async Task<int> ResolvePaperWidthMmAsync(CancellationToken cancellationToken)
+    private async Task<(int PaperWidthMm, int FontSize)> ResolveTicketLayoutAsync(
+        CancellationToken cancellationToken)
     {
         var tenantId = _tenantContext.TenantId;
         if (tenantId is null || tenantId == Guid.Empty)
-            return (int)ThermalPaperWidthMm.Mm58;
+            return ((int)ThermalPaperWidthMm.Mm58, (int)KitchenTicketFontSize.Normal);
 
-        var raw = await _db.TenantSettings.AsNoTracking()
+        var row = await _db.TenantSettings.AsNoTracking()
             .Where(s => s.TenantId == tenantId)
-            .Select(s => (int?)s.ThermalPaperWidthMm)
+            .Select(s => new { s.ThermalPaperWidthMm, s.KitchenTicketFontSize })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return (int)ThermalPaperWidth.Normalize(raw ?? (int)ThermalPaperWidthMm.Mm58);
+        if (row is null)
+            return ((int)ThermalPaperWidthMm.Mm58, (int)KitchenTicketFontSize.Normal);
+
+        return (
+            (int)ThermalPaperWidth.Normalize((int)row.ThermalPaperWidthMm),
+            (int)KitchenTicketFont.Normalize((int)row.KitchenTicketFontSize));
     }
 
     public async Task<string?> GeneratePdfAsync(

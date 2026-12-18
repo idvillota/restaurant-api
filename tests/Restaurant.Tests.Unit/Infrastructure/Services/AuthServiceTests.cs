@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Restaurant.Application.Common.Interfaces;
@@ -58,6 +59,21 @@ public sealed class AuthServiceTests
         {
             AdminEmails = ["idvillota@gmail.com"],
         });
+        var emailSender = new Mock<IEmailSender>();
+        emailSender
+            .Setup(s => s.SendAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var email = Options.Create(new EmailOptions
+        {
+            Provider = "Logging",
+            PublicAppBaseUrl = "http://localhost:5173",
+            ResetTokenMinutes = 60,
+        });
         return new AuthService(
             fx.UnitOfWork,
             fx.Db,
@@ -66,7 +82,10 @@ public sealed class AuthServiceTests
             rolePermissions,
             fx.TenantContext,
             kitchenPrinters.Object,
-            platform);
+            emailSender.Object,
+            platform,
+            email,
+            NullLogger<AuthService>.Instance);
     }
 
     [Fact]

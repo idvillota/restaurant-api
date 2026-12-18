@@ -28,7 +28,9 @@ public sealed class BreBQrPayloadTests
             "11001",
             "ABC123"));
 
-        Assert.Contains("010211", payload);
+        Assert.Contains("010212", payload);
+        Assert.Contains("CO.COM.ACH.CANAL", payload);
+        Assert.Contains("APP", payload);
         Assert.Contains("0409@localkey", payload);
         Assert.Contains("540815000.00", payload);
         Assert.Contains("5909Jose Cafe", payload);

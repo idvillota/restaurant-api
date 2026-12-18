@@ -8,6 +8,8 @@ internal static class AuthRateLimiting
 {
     public const string LoginPolicy = "auth-login";
     public const string RegisterPolicy = "auth-register";
+    public const string ForgotPasswordPolicy = "auth-forgot-password";
+    public const string ResetPasswordPolicy = "auth-reset-password";
 
     public static IServiceCollection AddAuthRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
@@ -44,6 +46,28 @@ internal static class AuthRateLimiting
                         AutoReplenishment = true,
                         PermitLimit = Math.Max(1, auth.RegisterPermitLimit),
                         Window = TimeSpan.FromMinutes(Math.Max(1, auth.RegisterWindowMinutes)),
+                        QueueLimit = 0,
+                    }));
+
+            options.AddPolicy(ForgotPasswordPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    GetClientKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        AutoReplenishment = true,
+                        PermitLimit = Math.Max(1, auth.ForgotPasswordPermitLimit),
+                        Window = TimeSpan.FromMinutes(Math.Max(1, auth.ForgotPasswordWindowMinutes)),
+                        QueueLimit = 0,
+                    }));
+
+            options.AddPolicy(ResetPasswordPolicy, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    GetClientKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        AutoReplenishment = true,
+                        PermitLimit = Math.Max(1, auth.ResetPasswordPermitLimit),
+                        Window = TimeSpan.FromMinutes(Math.Max(1, auth.ResetPasswordWindowMinutes)),
                         QueueLimit = 0,
                     }));
         });

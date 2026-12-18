@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Common.Options;
@@ -22,7 +25,10 @@ public sealed class AuthService : IAuthService
     private readonly IRolePermissionService _rolePermissions;
     private readonly ICurrentTenantContext _tenantContext;
     private readonly IKitchenPrinterService _kitchenPrinters;
+    private readonly IEmailSender _emailSender;
     private readonly PlatformOptions _platform;
+    private readonly EmailOptions _email;
+    private readonly ILogger<AuthService> _logger;
 
     public AuthService(
         IUnitOfWork unitOfWork,
@@ -32,7 +38,10 @@ public sealed class AuthService : IAuthService
         IRolePermissionService rolePermissions,
         ICurrentTenantContext tenantContext,
         IKitchenPrinterService kitchenPrinters,
-        IOptions<PlatformOptions> platform)
+        IEmailSender emailSender,
+        IOptions<PlatformOptions> platform,
+        IOptions<EmailOptions> email,
+        ILogger<AuthService> logger)
     {
         _unitOfWork = unitOfWork;
         _db = db;
@@ -41,7 +50,10 @@ public sealed class AuthService : IAuthService
         _rolePermissions = rolePermissions;
         _tenantContext = tenantContext;
         _kitchenPrinters = kitchenPrinters;
+        _emailSender = emailSender;
         _platform = platform.Value;
+        _email = email.Value;
+        _logger = logger;
     }
 
     public async Task<AuthResponseDto> RegisterTenantAsync(RegisterTenantDto dto, CancellationToken cancellationToken = default)
@@ -338,6 +350,110 @@ public sealed class AuthService : IAuthService
         }
 
         return slug;
+    }
+
+    public async Task<ForgotPasswordResultDto> RequestPasswordResetAsync(
+        ForgotPasswordDto dto,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new ForgotPasswordResultDto();
+        var normalizedEmail = NormalizeEmail(dto.Email);
+        var user = await _db.Users
+            .FirstOrDefaultAsync(u => u.NormalizedEmail == normalizedEmail, cancellationToken);
+
+        // Always look successful to the client (no email enumeration).
+        if (user is null)
+        {
+            _logger.LogInformation("Password reset requested for unknown email");
+            return result;
+        }
+
+        var now = DateTime.UtcNow;
+        var existing = await _db.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && t.UsedAtUtc == null && t.ExpiresAtUtc > now)
+            .ToListAsync(cancellationToken);
+        foreach (var old in existing)
+            old.UsedAtUtc = now;
+
+        var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+        var minutes = Math.Clamp(_email.ResetTokenMinutes, 5, 24 * 60);
+        var entity = new PasswordResetToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            TokenHash = HashResetToken(rawToken),
+            ExpiresAtUtc = now.AddMinutes(minutes),
+            CreatedAtUtc = now,
+        };
+        _db.PasswordResetTokens.Add(entity);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        var baseUrl = (_email.PublicAppBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            baseUrl = "http://localhost:5173";
+        var resetUrl = $"{baseUrl}/reset-password?token={Uri.EscapeDataString(rawToken)}";
+
+        var subject = "Restablecer contraseña · Host";
+        var plain = PasswordResetEmailContent.BuildPlainText(user.DisplayName, resetUrl, minutes);
+        var html = PasswordResetEmailContent.BuildHtml(user.DisplayName, resetUrl, minutes);
+
+        try
+        {
+            await _emailSender.SendAsync(user.Email, subject, plain, html, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send password reset email for user {UserId}", user.Id);
+            throw new InvalidOperationException(
+                "No se pudo enviar el correo de recuperación. Intente más tarde o contacte al administrador.");
+        }
+
+        // Local/dev only: Logging provider does not send a real inbox message.
+        if (string.Equals(_email.Provider, "Logging", StringComparison.OrdinalIgnoreCase))
+            result.DevResetUrl = resetUrl;
+
+        return result;
+    }
+
+    public async Task ResetPasswordAsync(ResetPasswordDto dto, CancellationToken cancellationToken = default)
+    {
+        var rawToken = dto.Token?.Trim() ?? string.Empty;
+        if (rawToken.Length < 20)
+            throw new InvalidOperationException("El enlace no es válido o ya expiró.");
+
+        var hash = HashResetToken(rawToken);
+        var now = DateTime.UtcNow;
+        var token = await _db.PasswordResetTokens
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(
+                t => t.TokenHash == hash && t.UsedAtUtc == null && t.ExpiresAtUtc > now,
+                cancellationToken);
+
+        if (token is null)
+            throw new InvalidOperationException("El enlace no es válido o ya expiró.");
+
+        token.User.PasswordHash = _passwordHasher.Hash(dto.NewPassword);
+        token.User.UpdatedAtUtc = now;
+        token.UsedAtUtc = now;
+
+        // Invalidate any other outstanding tokens for this user.
+        var others = await _db.PasswordResetTokens
+            .Where(t => t.UserId == token.UserId && t.Id != token.Id && t.UsedAtUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var other in others)
+            other.UsedAtUtc = now;
+
+        await _db.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Password reset completed for user {UserId}", token.UserId);
+    }
+
+    private static string HashResetToken(string rawToken)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(rawToken));
+        return Convert.ToHexString(bytes);
     }
 
     private static string NormalizeEmail(string email) => email.Trim().ToUpperInvariant();

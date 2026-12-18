@@ -56,4 +56,7 @@ public sealed class KitchenTicketModel
 
     /// <summary>Thermal paper width in mm (58 or 80). Used by PDF and print XML.</summary>
     public int PaperWidthMm { get; set; } = 58;
+
+    /// <summary>0 Normal, 1 Large. Applied when building the comanda PDF.</summary>
+    public int FontSize { get; set; }
 }

@@ -19,9 +19,16 @@ public static class DependencyInjection
     {
         services.Configure<JwtSettings>(configuration.GetSection(JwtSettings.SectionName));
         services.Configure<PlatformOptions>(configuration.GetSection(PlatformOptions.SectionName));
+        services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
         services.AddSingleton<IPasswordHasher, BcryptPasswordHasher>();
         services.AddScoped<ICurrentTenantContext, CurrentTenantContext>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
+
+        var emailProvider = configuration.GetSection(EmailOptions.SectionName)["Provider"];
+        if (string.Equals(emailProvider, "Smtp", StringComparison.OrdinalIgnoreCase))
+            services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        else
+            services.AddSingleton<IEmailSender, LoggingEmailSender>();
 
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("Connection string 'ConnectionStrings:DefaultConnection' is not configured.");
@@ -99,6 +106,7 @@ public static class DependencyInjection
         services.AddScoped<IProductMovementTypeService, ProductMovementTypeService>();
         services.AddScoped<IProductMovementDocumentService, ProductMovementDocumentService>();
         services.AddScoped<IProductProductionDocumentService, ProductProductionDocumentService>();
+        services.AddScoped<IIngredientProductionDocumentService, IngredientProductionDocumentService>();
         services.AddScoped<IPurchaseService, PurchaseService>();
         services.AddScoped<ISalesOrderService, SalesOrderService>();
         services.AddScoped<IMobileSyncService, MobileSyncService>();

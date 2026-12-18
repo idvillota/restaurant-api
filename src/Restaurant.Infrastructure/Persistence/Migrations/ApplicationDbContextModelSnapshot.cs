@@ -695,6 +695,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)");
 
+                    b.Property<int>("StockIntake")
+                        .HasColumnType("integer");
+
                     b.Property<decimal?>("StockQuantity")
                         .HasPrecision(18, 4)
                         .HasColumnType("numeric(18,4)");
@@ -1535,6 +1538,88 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.ToTable("ProductProductionLines");
                 });
 
+            modelBuilder.Entity("Restaurant.Domain.Entities.IngredientProductionDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DocumentNumber")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("TenantId", "DocumentNumber");
+
+                    b.HasIndex("TenantId", "OccurredAtUtc");
+
+                    b.ToTable("IngredientProductionDocuments");
+                });
+
+            modelBuilder.Entity("Restaurant.Domain.Entities.IngredientProductionLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("IngredientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("IngredientProductionDocumentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<decimal>("StockQuantitySnapshot")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IngredientId");
+
+                    b.HasIndex("IngredientProductionDocumentId", "IngredientId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "IngredientId");
+
+                    b.ToTable("IngredientProductionLines");
+                });
+
             modelBuilder.Entity("Restaurant.Domain.Entities.ProductType", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2318,6 +2403,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<int>("KitchenTicketFontSize")
+                        .HasColumnType("integer");
+
                     b.Property<int>("KitchenTicketPrintMode")
                         .HasColumnType("integer");
 
@@ -2537,6 +2625,42 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("Restaurant.Domain.Entities.PasswordResetToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "ExpiresAtUtc");
+
+                    b.ToTable("PasswordResetTokens");
                 });
 
             modelBuilder.Entity("Restaurant.Domain.Entities.Bill", b =>
@@ -2929,6 +3053,36 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("Restaurant.Domain.Entities.IngredientProductionDocument", b =>
+                {
+                    b.HasOne("Restaurant.Domain.Entities.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CreatedByUser");
+                });
+
+            modelBuilder.Entity("Restaurant.Domain.Entities.IngredientProductionLine", b =>
+                {
+                    b.HasOne("Restaurant.Domain.Entities.Ingredient", "Ingredient")
+                        .WithMany()
+                        .HasForeignKey("IngredientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Restaurant.Domain.Entities.IngredientProductionDocument", "Document")
+                        .WithMany("Lines")
+                        .HasForeignKey("IngredientProductionDocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Document");
+
+                    b.Navigation("Ingredient");
+                });
+
             modelBuilder.Entity("Restaurant.Domain.Entities.ProductTypePrinterMapping", b =>
                 {
                     b.HasOne("Restaurant.Domain.Entities.PrinterStation", "PrinterStation")
@@ -3127,6 +3281,17 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Navigation("Tenant");
                 });
 
+            modelBuilder.Entity("Restaurant.Domain.Entities.PasswordResetToken", b =>
+                {
+                    b.HasOne("Restaurant.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("Restaurant.Domain.Entities.TenantUser", b =>
                 {
                     b.HasOne("Restaurant.Domain.Entities.Tenant", "Tenant")
@@ -3228,6 +3393,11 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Restaurant.Domain.Entities.IngredientMovementDocument", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Restaurant.Domain.Entities.IngredientProductionDocument", b =>
                 {
                     b.Navigation("Lines");
                 });

@@ -14,4 +14,12 @@ public sealed class AuthOptions
     public int RegisterPermitLimit { get; set; } = 5;
 
     public int RegisterWindowMinutes { get; set; } = 10;
+
+    public int ForgotPasswordPermitLimit { get; set; } = 5;
+
+    public int ForgotPasswordWindowMinutes { get; set; } = 15;
+
+    public int ResetPasswordPermitLimit { get; set; } = 10;
+
+    public int ResetPasswordWindowMinutes { get; set; } = 15;
 }
