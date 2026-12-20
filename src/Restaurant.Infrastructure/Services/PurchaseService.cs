@@ -115,9 +115,6 @@ public sealed class PurchaseService : IPurchaseService
         var purchasedAt = NormalizeUtc(dto.PurchasedAtUtc ?? DateTime.UtcNow);
         var billNumber = await ResolveBillNumberAsync(dto.BillNumber, purchasedAt, cancellationToken);
 
-        if (await _purchases.Query().AnyAsync(p => p.BillNumber == billNumber, cancellationToken))
-            throw new InvalidOperationException("A purchase with this bill number already exists.");
-
         var ingredientById = ingredients.ToDictionary(i => i.Id);
         var purchaseId = Guid.NewGuid();
         var lines = new List<PurchaseLine>();
@@ -205,6 +202,9 @@ public sealed class PurchaseService : IPurchaseService
         return enabled ?? true;
     }
 
+    public Task<string> SuggestNextBillNumberAsync(CancellationToken cancellationToken = default) =>
+        GeneratePurchaseBillNumberAsync(DateTime.UtcNow, cancellationToken);
+
     private async Task<string> ResolveBillNumberAsync(
         string? raw,
         DateTime purchasedAtUtc,
@@ -214,16 +214,11 @@ public sealed class PurchaseService : IPurchaseService
         if (trimmed.Length > 0)
             return trimmed;
 
-        var autoGenerate = await _db.TenantSettings.AsNoTracking()
-            .Select(s => (bool?)s.AutoGeneratePurchaseBillNumbers)
-            .FirstOrDefaultAsync(cancellationToken) ?? false;
-
-        if (!autoGenerate)
-            throw new InvalidOperationException("Bill number is required.");
-
+        // Suggestion only: blank still gets COMPRA-yyyyMMdd-####, same as production documents.
         return await GeneratePurchaseBillNumberAsync(purchasedAtUtc, cancellationToken);
     }
 
+    /// <summary>COMPRA-yyyyMMdd-0001, consecutive per tenant and Colombia calendar day. Duplicates are allowed.</summary>
     private async Task<string> GeneratePurchaseBillNumberAsync(
         DateTime purchasedAtUtc,
         CancellationToken cancellationToken)
@@ -245,15 +240,7 @@ public sealed class PurchaseService : IPurchaseService
             next = parsed + 1;
         }
 
-        string candidate;
-        do
-        {
-            candidate = $"{dayPrefix}{next:D4}";
-            next++;
-        }
-        while (await _purchases.Query().AnyAsync(p => p.BillNumber == candidate, cancellationToken));
-
-        return candidate;
+        return $"{dayPrefix}{next:D4}";
     }
 
     public async Task<PurchaseDto?> UpdatePaymentDateAsync(

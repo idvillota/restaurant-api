@@ -373,7 +373,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Subtotal).HasPrecision(18, 2);
             e.Property(x => x.TaxAmount).HasPrecision(18, 2);
             e.Property(x => x.Total).HasPrecision(18, 2);
-            e.HasIndex(x => new { x.TenantId, x.BillNumber }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BillNumber });
             e.HasIndex(x => new { x.TenantId, x.PurchasedAtUtc });
             e.HasIndex(x => new { x.TenantId, x.PaymentDateUtc });
         });

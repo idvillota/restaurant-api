@@ -199,7 +199,7 @@ public sealed class PurchaseServiceTests
     }
 
     [Fact]
-    public async Task CreateAsync_throws_when_bill_number_already_exists()
+    public async Task CreateAsync_allows_duplicate_bill_number()
     {
         using var fx = new TenantDbFixture();
         var providerId = Guid.NewGuid();
@@ -249,18 +249,20 @@ public sealed class PurchaseServiceTests
         await fx.Db.SaveChangesAsync();
 
         var sut = CreateSut(fx);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sut.CreateAsync(
-                new CreatePurchaseDto
-                {
-                    ProviderId = providerId,
-                    BillNumber = "INV-DUP",
-                    PurchasedAtUtc = DateTime.UtcNow,
-                    Lines =
-                    [
-                        new CreatePurchaseLineDto { IngredientId = ingredientId, Quantity = 1m, UnitPrice = 1m },
-                    ],
-                }));
+        var created = await sut.CreateAsync(
+            new CreatePurchaseDto
+            {
+                ProviderId = providerId,
+                BillNumber = "INV-DUP",
+                PurchasedAtUtc = DateTime.UtcNow,
+                Lines =
+                [
+                    new CreatePurchaseLineDto { IngredientId = ingredientId, Quantity = 1m, UnitPrice = 1m },
+                ],
+            });
+
+        Assert.Equal("INV-DUP", created.BillNumber);
+        Assert.Equal(2, await fx.Db.Purchases.CountAsync(p => p.BillNumber == "INV-DUP"));
     }
 
     [Fact]
@@ -384,33 +386,27 @@ public sealed class PurchaseServiceTests
     }
 
     [Fact]
-    public async Task CreateAsync_throws_when_bill_number_blank_and_auto_generate_off()
+    public async Task CreateAsync_generates_compra_number_when_blank()
     {
         using var fx = new TenantDbFixture();
         var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
-
-        var sut = CreateSut(fx);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            sut.CreateAsync(MinimalCreateDto(providerId, ingredientId, billNumber: "  ")));
-
-        Assert.Equal("Bill number is required.", ex.Message);
-    }
-
-    [Fact]
-    public async Task CreateAsync_generates_compra_number_when_blank_and_flag_on()
-    {
-        using var fx = new TenantDbFixture();
-        var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
-        fx.Db.TenantSettings.Add(
-            new TenantSettings { TenantId = fx.TenantId, AutoGeneratePurchaseBillNumbers = true });
-        await fx.Db.SaveChangesAsync();
 
         var purchasedAt = new DateTime(2026, 11, 3, 15, 0, 0, DateTimeKind.Utc);
         var sut = CreateSut(fx);
         var created = await sut.CreateAsync(
-            MinimalCreateDto(providerId, ingredientId, billNumber: null, purchasedAt));
+            MinimalCreateDto(providerId, ingredientId, billNumber: "  ", purchasedAt));
 
         Assert.Equal("COMPRA-20261103-0001", created.BillNumber);
+    }
+
+    [Fact]
+    public async Task SuggestNextBillNumberAsync_uses_compra_prefix_date_and_consecutive()
+    {
+        using var fx = new TenantDbFixture();
+        var sut = CreateSut(fx);
+        var suggested = await sut.SuggestNextBillNumberAsync();
+
+        Assert.Matches(@"^COMPRA-\d{8}-\d{4}$", suggested);
     }
 
     [Fact]
@@ -418,10 +414,6 @@ public sealed class PurchaseServiceTests
     {
         using var fx = new TenantDbFixture();
         var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
-        fx.Db.TenantSettings.Add(
-            new TenantSettings { TenantId = fx.TenantId, AutoGeneratePurchaseBillNumbers = true });
-        await fx.Db.SaveChangesAsync();
-
         var purchasedAt = new DateTime(2026, 11, 3, 15, 0, 0, DateTimeKind.Utc);
         var sut = CreateSut(fx);
         var first = await sut.CreateAsync(
@@ -434,13 +426,10 @@ public sealed class PurchaseServiceTests
     }
 
     [Fact]
-    public async Task CreateAsync_keeps_typed_bill_number_when_auto_generate_on()
+    public async Task CreateAsync_keeps_typed_bill_number()
     {
         using var fx = new TenantDbFixture();
         var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
-        fx.Db.TenantSettings.Add(
-            new TenantSettings { TenantId = fx.TenantId, AutoGeneratePurchaseBillNumbers = true });
-        await fx.Db.SaveChangesAsync();
 
         var sut = CreateSut(fx);
         var created = await sut.CreateAsync(
