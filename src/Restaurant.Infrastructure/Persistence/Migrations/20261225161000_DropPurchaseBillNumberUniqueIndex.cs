@@ -7,9 +7,10 @@ using Restaurant.Infrastructure.Persistence;
 namespace Restaurant.Infrastructure.Persistence.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261220130000_AllowDuplicatePurchaseBillNumbers")]
-    public partial class AllowDuplicatePurchaseBillNumbers : Migration
+    [Migration("20261225161000_DropPurchaseBillNumberUniqueIndex")]
+    public partial class DropPurchaseBillNumberUniqueIndex : Migration
     {
+        /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropIndex(
@@ -22,6 +23,7 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                 columns: new[] { "TenantId", "BillNumber" });
         }
 
+        /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropIndex(

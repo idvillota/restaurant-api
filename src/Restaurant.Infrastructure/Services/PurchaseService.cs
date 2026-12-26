@@ -214,11 +214,10 @@ public sealed class PurchaseService : IPurchaseService
         if (trimmed.Length > 0)
             return trimmed;
 
-        // Suggestion only: blank still gets COMPRA-yyyyMMdd-####, same as production documents.
         return await GeneratePurchaseBillNumberAsync(purchasedAtUtc, cancellationToken);
     }
 
-    /// <summary>COMPRA-yyyyMMdd-0001, consecutive per tenant and Colombia calendar day. Duplicates are allowed.</summary>
+    /// <summary>COMPRA-yyyyMMdd-0001, consecutive per tenant and Colombia calendar day.</summary>
     private async Task<string> GeneratePurchaseBillNumberAsync(
         DateTime purchasedAtUtc,
         CancellationToken cancellationToken)
@@ -240,7 +239,15 @@ public sealed class PurchaseService : IPurchaseService
             next = parsed + 1;
         }
 
-        return $"{dayPrefix}{next:D4}";
+        string candidate;
+        do
+        {
+            candidate = $"{dayPrefix}{next:D4}";
+            next++;
+        }
+        while (await _purchases.Query().AnyAsync(p => p.BillNumber == candidate, cancellationToken));
+
+        return candidate;
     }
 
     public async Task<PurchaseDto?> UpdatePaymentDateAsync(
