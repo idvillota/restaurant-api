@@ -1781,8 +1781,7 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ProviderId");
 
-                    b.HasIndex("TenantId", "BillNumber")
-                        .IsUnique();
+                    b.HasIndex("TenantId", "BillNumber");
 
                     b.HasIndex("TenantId", "PaymentDateUtc");
 
