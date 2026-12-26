@@ -38,7 +38,8 @@ public sealed class DailyClosureAdvanceDayTests
 
         var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
         var cashierShifts = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
-        var dailyClosure = new DailyClosureService(fx.Db, fx.TenantContext, new NoopPlanillaPdfService());
+        var dailyClosure = new DailyClosureService(
+            fx.Db, fx.TenantContext, new NoopPlanillaPdfService(), operationalDay);
 
         var report = await dailyClosure.CloseDailyAsync(
             businessDate,

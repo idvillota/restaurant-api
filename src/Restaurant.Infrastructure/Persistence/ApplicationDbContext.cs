@@ -532,12 +532,14 @@ public sealed class ApplicationDbContext : DbContext
         modelBuilder.Entity<CashierShift>(e =>
         {
             e.HasOne(x => x.CashierUser).WithMany().HasForeignKey(x => x.CashierUserId);
+            e.HasOne(x => x.ClosedByUser).WithMany().HasForeignKey(x => x.ClosedByUserId);
             e.Property(x => x.OpeningFloat).HasPrecision(18, 2);
             e.Property(x => x.CashierDisplayName).HasMaxLength(120);
             e.Property(x => x.ExpectedCash).HasPrecision(18, 2);
             e.Property(x => x.CountedCash).HasPrecision(18, 2);
             e.Property(x => x.ClosingNotes).HasMaxLength(500);
             e.Property(x => x.ClosurePdfRelativePath).HasMaxLength(500);
+            e.Property(x => x.IsForceClosed).HasDefaultValue(false);
             e.HasIndex(x => new { x.TenantId, x.CashierUserId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.BusinessDate });
         });

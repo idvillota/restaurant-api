@@ -122,12 +122,15 @@ public sealed class CashierShiftsController : ControllerBase
     [RequireFeature(FeatureCodes.ReportsDailyClosure)]
     public async Task<ActionResult<CashierShiftReportDto>> ForceClose(
         Guid id,
-        [FromBody] ForceCloseCashierShiftDto? dto,
+        [FromBody] ForceCloseCashierShiftDto dto,
         CancellationToken cancellationToken)
     {
+        if (!ModelState.IsValid)
+            return ValidationProblem(ModelState);
+
         try
         {
-            var report = await _service.ForceCloseShiftAsync(id, dto?.Notes, cancellationToken);
+            var report = await _service.ForceCloseShiftAsync(id, dto, cancellationToken);
             return Ok(report);
         }
         catch (InvalidOperationException ex)

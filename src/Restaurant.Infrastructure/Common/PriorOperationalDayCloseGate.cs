@@ -104,5 +104,5 @@ internal static class PriorOperationalDayCloseGate
     }
 
     internal static string BlockingMessage(DateOnly businessDate) =>
-        $"The previous operational day {businessDate:yyyy-MM-dd} must be closed before opening a cashier shift on a new working day.";
+        $"Debe cerrar el día operativo {businessDate:yyyy-MM-dd} antes de abrir un turno en un día nuevo.";
 }
