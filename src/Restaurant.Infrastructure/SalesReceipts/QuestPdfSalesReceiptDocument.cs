@@ -240,6 +240,11 @@ internal static class QuestPdfSalesReceiptDocument
                             .FontSize(6);
 
                         column.Item().AlignCenter().Text("Autorizado").Bold().FontSize(7);
+
+                        column.Item().PaddingTop(4).AlignCenter()
+                            .Text(HostProductBranding.ProductName).Bold().FontSize(narrow ? 6 : 7);
+                        column.Item().AlignCenter()
+                            .Text(HostProductBranding.ImplementedBy).FontSize(narrow ? 5.5f : 6);
                     });
                 });
             })

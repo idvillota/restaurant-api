@@ -15,12 +15,14 @@ public sealed class LoggingEmailSender : IEmailSender
         string subject,
         string plainTextBody,
         string? htmlBody = null,
+        IReadOnlyList<EmailAttachment>? attachments = null,
         CancellationToken cancellationToken = default)
     {
         _logger.LogInformation(
-            "Email (Logging provider) To={To} Subject={Subject}\n{Body}",
+            "Email (Logging provider) To={To} Subject={Subject} Attachments={Count}\n{Body}",
             toEmail,
             subject,
+            attachments?.Count ?? 0,
             plainTextBody);
         return Task.CompletedTask;
     }

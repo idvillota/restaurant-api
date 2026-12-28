@@ -97,6 +97,8 @@ public sealed class SalesOrderService : ISalesOrderService
                 o.Id,
                 o.DiningTableId,
                 o.Number,
+                o.Status,
+                o.OpenedAtUtc,
                 o.Total,
                 o.IsDelivery,
                 o.DeliveryCustomerName,
@@ -118,7 +120,12 @@ public sealed class SalesOrderService : ISalesOrderService
 
         var orderByTable = openOrders
             .Where(o => o.DiningTableId.HasValue)
-            .ToDictionary(o => o.DiningTableId!.Value);
+            .GroupBy(o => o.DiningTableId!.Value)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(o => o.Status)
+                    .ThenByDescending(o => o.OpenedAtUtc)
+                    .First());
 
         return tables
             .Select(t =>
@@ -1111,7 +1118,8 @@ public sealed class SalesOrderService : ISalesOrderService
     {
         var entity = await OrderWithLinesQuery(tracked: false)
             .Where(predicate)
-            .OrderByDescending(o => o.OpenedAtUtc)
+            .OrderByDescending(o => o.Status)
+            .ThenByDescending(o => o.OpenedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
 
         if (entity is null)

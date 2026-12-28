@@ -23,6 +23,7 @@ public sealed class SmtpEmailSender : IEmailSender
         string subject,
         string plainTextBody,
         string? htmlBody = null,
+        IReadOnlyList<EmailAttachment>? attachments = null,
         CancellationToken cancellationToken = default)
     {
         var smtp = _options.Smtp;
@@ -58,6 +59,17 @@ public sealed class SmtpEmailSender : IEmailSender
             message.IsBodyHtml = false;
         }
 
+        var attachmentStreams = new List<MemoryStream>();
+        if (attachments is not null)
+        {
+            foreach (var file in attachments)
+            {
+                var stream = new MemoryStream(file.Content);
+                attachmentStreams.Add(stream);
+                message.Attachments.Add(new Attachment(stream, file.FileName, file.ContentType));
+            }
+        }
+
         using var client = new SmtpClient(smtp.Host.Trim(), smtp.Port <= 0 ? 587 : smtp.Port)
         {
             EnableSsl = smtp.EnableSsl,
@@ -87,6 +99,11 @@ public sealed class SmtpEmailSender : IEmailSender
                 toEmail,
                 subject);
             throw;
+        }
+        finally
+        {
+            foreach (var stream in attachmentStreams)
+                stream.Dispose();
         }
     }
 }

@@ -103,7 +103,11 @@ internal static class SalesReceiptXmlBuilder
                 El(Ns + "Cajero", receipt.CashierName),
                 items,
                 pagos,
-                totales));
+                totales,
+                new XElement(
+                    Ns + "Software",
+                    new XElement(Ns + "Producto", HostProductBranding.ProductName),
+                    new XElement(Ns + "ImplementadoPor", HostProductBranding.VendorName))));
 
         var doc = new XDocument(new XDeclaration("1.0", "utf-8", "yes"), root);
         return Encoding.UTF8.GetBytes(doc.ToString());
