@@ -176,6 +176,7 @@ public sealed class OperationalReportsService : IOperationalReportsService
             .ThenBy(l => l.Ingredient.Name)
             .Select(l => new PurchasesReportRowDto
             {
+                PurchaseId = l.Purchase.Id,
                 PurchasedAtUtc = l.Purchase.PurchasedAtUtc,
                 BillNumber = l.Purchase.BillNumber,
                 ProviderName = l.Purchase.Provider.Name,

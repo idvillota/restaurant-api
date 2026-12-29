@@ -32,13 +32,15 @@ public sealed class CashierShiftService : ICashierShiftService
 
     public async Task<BusinessDayContextDto> GetBusinessDayContextAsync(CancellationToken cancellationToken = default)
     {
-        var (tenantId, _, day) = await ResolveContextAsync(cancellationToken);
+        var (tenantId, userId, day) = await ResolveContextAsync(cancellationToken);
         var showShiftName = await IsCashierNameOnShiftEnabledAsync(tenantId, cancellationToken);
         var openShiftsCount = await _db.CashierShifts.CountAsync(
             s => s.TenantId == tenantId && s.BusinessDate == day.BusinessDate && s.Status == CashierShiftStatus.Open,
             cancellationToken);
 
         var myOpen = await GetMyOpenShiftAsync(showShiftName, cancellationToken);
+        var myPendingClose = await GetMyPendingCloseShiftAsync(
+            tenantId, userId, day.BusinessDate, showShiftName, cancellationToken);
         var requirePriorClose = await PriorOperationalDayCloseGate.IsEnabledAsync(
             _db, tenantId, cancellationToken);
         var pendingPrior = requirePriorClose
@@ -63,6 +65,7 @@ public sealed class CashierShiftService : ICashierShiftService
             RequirePriorDayCloseBeforeNewShift = requirePriorClose,
             PendingPriorBusinessDate = pendingPrior,
             PendingPriorOpenShifts = pendingOpenShifts,
+            MyPendingCloseShift = myPendingClose,
         };
     }
 
@@ -81,6 +84,7 @@ public sealed class CashierShiftService : ICashierShiftService
         var shift = await _db.CashierShifts
             .AsNoTracking()
             .Include(s => s.CashierUser)
+            .Include(s => s.ClosedByUser)
             .FirstOrDefaultAsync(
                 s =>
                     s.TenantId == tenantId &&
@@ -88,6 +92,29 @@ public sealed class CashierShiftService : ICashierShiftService
                     s.BusinessDate == day.BusinessDate &&
                     s.Status == CashierShiftStatus.Open,
                 cancellationToken);
+
+        return shift is null ? null : MapSummary(shift, showShiftName);
+    }
+
+    private async Task<CashierShiftSummaryDto?> GetMyPendingCloseShiftAsync(
+        Guid tenantId,
+        Guid userId,
+        DateOnly currentBusinessDate,
+        bool showShiftName,
+        CancellationToken cancellationToken)
+    {
+        var shift = await _db.CashierShifts
+            .AsNoTracking()
+            .Include(s => s.CashierUser)
+            .Include(s => s.ClosedByUser)
+            .Where(s =>
+                s.TenantId == tenantId &&
+                s.CashierUserId == userId &&
+                s.BusinessDate < currentBusinessDate &&
+                s.Status == CashierShiftStatus.Open)
+            .OrderBy(s => s.BusinessDate)
+            .ThenBy(s => s.OpenedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
 
         return shift is null ? null : MapSummary(shift, showShiftName);
     }
@@ -107,15 +134,20 @@ public sealed class CashierShiftService : ICashierShiftService
         if (blockingDate is { } prior)
             throw new InvalidOperationException(PriorOperationalDayCloseGate.BlockingMessage(prior));
 
-        var existing = await _db.CashierShifts.AnyAsync(
-            s =>
+        var leftover = await _db.CashierShifts.AsNoTracking()
+            .Where(s =>
                 s.TenantId == tenantId &&
                 s.CashierUserId == userId &&
-                s.BusinessDate == businessDate &&
-                s.Status == CashierShiftStatus.Open,
-            cancellationToken);
-        if (existing)
-            throw new InvalidOperationException("You already have an open cashier shift.");
+                s.Status == CashierShiftStatus.Open)
+            .OrderBy(s => s.BusinessDate)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (leftover is not null)
+        {
+            if (leftover.BusinessDate < businessDate)
+                throw new InvalidOperationException(
+                    $"Cierre el turno pendiente del día {leftover.BusinessDate:yyyy-MM-dd} antes de abrir un turno nuevo.");
+            throw new InvalidOperationException("Ya tiene un turno de caja abierto.");
+        }
 
         var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
             ?? throw new InvalidOperationException("User not found.");
@@ -147,40 +179,48 @@ public sealed class CashierShiftService : ICashierShiftService
         var shift = await _db.CashierShifts
             .Include(s => s.CashierUser)
             .FirstOrDefaultAsync(s => s.Id == shiftId && s.TenantId == tenantId, cancellationToken)
-            ?? throw new InvalidOperationException("Cashier shift was not found.");
+            ?? throw new InvalidOperationException("No se encontró el turno de caja.");
 
         if (shift.Status != CashierShiftStatus.Open)
-            throw new InvalidOperationException("This shift is already closed.");
+            throw new InvalidOperationException("Este turno ya está cerrado.");
 
         if (shift.CashierUserId != userId)
-            throw new InvalidOperationException("Only the cashier who opened this shift can close it.");
+            throw new InvalidOperationException("Solo el cajero que abrió este turno puede cerrarlo.");
 
-        return await CompleteCloseShiftAsync(shift, dto.CountedCash, dto.ClosingNotes, cancellationToken);
+        return await CompleteCloseShiftAsync(
+            shift, dto.CountedCash, dto.ClosingNotes, userId, isForceClosed: false, cancellationToken);
     }
 
     public async Task<CashierShiftReportDto> ForceCloseShiftAsync(
         Guid shiftId,
-        string? notes,
+        ForceCloseCashierShiftDto dto,
         CancellationToken cancellationToken = default)
     {
-        var (tenantId, _, _) = await ResolveContextAsync(cancellationToken);
+        var (tenantId, userId, _) = await ResolveContextAsync(cancellationToken);
         var shift = await _db.CashierShifts
             .Include(s => s.CashierUser)
             .FirstOrDefaultAsync(s => s.Id == shiftId && s.TenantId == tenantId, cancellationToken)
-            ?? throw new InvalidOperationException("Cashier shift was not found.");
+            ?? throw new InvalidOperationException("No se encontró el turno de caja.");
 
         if (shift.Status != CashierShiftStatus.Open)
-            throw new InvalidOperationException("This shift is already closed.");
+            throw new InvalidOperationException("Este turno ya está cerrado.");
 
-        var report = await BuildShiftReportAsync(shift, cancellationToken);
-        var expectedCash = ExpectedDrawerCash(report);
-        var forceNote = string.IsNullOrWhiteSpace(notes)
-            ? "Cierre forzado para permitir el cierre del día operativo."
-            : notes.Trim();
+        if (!dto.ConfirmCashierUnavailable)
+            throw new InvalidOperationException(
+                "Confirme que el cajero no puede hacer el arqueo para cerrar el turno por excepción.");
+
+        var reason = dto.Reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new InvalidOperationException("Indique el motivo del cierre forzado.");
+        if (reason.Length > 500)
+            reason = reason[..500];
+
+        var forceNote = $"Cierre forzado: {reason}";
         if (forceNote.Length > 500)
             forceNote = forceNote[..500];
 
-        return await CompleteCloseShiftAsync(shift, expectedCash, forceNote, cancellationToken);
+        return await CompleteCloseShiftAsync(
+            shift, dto.CountedCash, forceNote, userId, isForceClosed: true, cancellationToken);
     }
 
     public async Task<CashierShiftReportDto> GetShiftReportAsync(
@@ -191,8 +231,9 @@ public sealed class CashierShiftService : ICashierShiftService
         var shift = await _db.CashierShifts
             .AsNoTracking()
             .Include(s => s.CashierUser)
+            .Include(s => s.ClosedByUser)
             .FirstOrDefaultAsync(s => s.Id == shiftId && s.TenantId == tenantId, cancellationToken)
-            ?? throw new InvalidOperationException("Cashier shift was not found.");
+            ?? throw new InvalidOperationException("No se encontró el turno de caja.");
 
         return await BuildShiftReportAsync(shift, cancellationToken);
     }
@@ -206,6 +247,7 @@ public sealed class CashierShiftService : ICashierShiftService
         var query = _db.CashierShifts
             .AsNoTracking()
             .Include(s => s.CashierUser)
+            .Include(s => s.ClosedByUser)
             .Where(s => s.TenantId == tenantId);
 
         if (businessDate is { } date)
@@ -478,6 +520,8 @@ public sealed class CashierShiftService : ICashierShiftService
         CashierShift shift,
         decimal countedCash,
         string? closingNotes,
+        Guid closedByUserId,
+        bool isForceClosed,
         CancellationToken cancellationToken)
     {
         var report = await BuildShiftReportAsync(shift, cancellationToken);
@@ -487,6 +531,8 @@ public sealed class CashierShiftService : ICashierShiftService
         shift.CountedCash = decimal.Round(Math.Max(0, countedCash), 2, MidpointRounding.AwayFromZero);
         shift.ClosingNotes = closingNotes?.Trim();
         shift.ClosedAtUtc = DateTime.UtcNow;
+        shift.ClosedByUserId = closedByUserId;
+        shift.IsForceClosed = isForceClosed;
         shift.Status = CashierShiftStatus.Closed;
         _db.CashierShifts.Update(shift);
         await _db.SaveChangesAsync(cancellationToken);
@@ -502,6 +548,11 @@ public sealed class CashierShiftService : ICashierShiftService
         }
 
         var showShiftName = await IsCashierNameOnShiftEnabledAsync(shift.TenantId, cancellationToken);
+        if (shift.ClosedByUser is null && shift.ClosedByUserId is { } closedById)
+        {
+            shift.ClosedByUser = await _db.Users.AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == closedById, cancellationToken);
+        }
         report.Shift = MapSummary(shift, showShiftName);
         report.Shift.CashOverShort = shift.CountedCash - shift.ExpectedCash;
         return report;
@@ -614,7 +665,7 @@ public sealed class CashierShiftService : ICashierShiftService
     {
         if (day.ClosureStatus == DailyClosureStatus.Closed)
             throw new InvalidOperationException(
-                "The operational day is closed. After daily closure, the system should advance to the next open day; refresh the page or contact a manager.");
+                "El día operativo está cerrado. Actualice la página; si acaba de hacer el cierre diario, el sistema debe pasar al siguiente día.");
     }
 
     private async Task<(Guid TenantId, Guid UserId, EffectiveOperationalDay Day)> ResolveContextAsync(
@@ -650,6 +701,9 @@ public sealed class CashierShiftService : ICashierShiftService
                 ? shift.CountedCash - shift.ExpectedCash
                 : null,
             HasClosurePdf = !string.IsNullOrWhiteSpace(shift.ClosurePdfRelativePath),
+            IsForceClosed = shift.IsForceClosed,
+            ClosedByEmail = shift.ClosedByUser?.Email,
+            ClosingNotes = shift.ClosingNotes,
         };
     }
 

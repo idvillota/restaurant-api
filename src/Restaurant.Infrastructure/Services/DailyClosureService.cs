@@ -5,6 +5,7 @@ using Restaurant.Application.Features.Cashier;
 using Restaurant.Domain.Entities;
 using Restaurant.Domain.Enums;
 using Restaurant.Domain.Sales;
+using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 
 namespace Restaurant.Infrastructure.Services;
@@ -14,15 +15,18 @@ public sealed class DailyClosureService : IDailyClosureService
     private readonly ApplicationDbContext _db;
     private readonly ICurrentTenantContext _tenantContext;
     private readonly IPlanillaPdfService _planillaPdf;
+    private readonly IOperationalBusinessDayService _operationalDay;
 
     public DailyClosureService(
         ApplicationDbContext db,
         ICurrentTenantContext tenantContext,
-        IPlanillaPdfService planillaPdf)
+        IPlanillaPdfService planillaPdf,
+        IOperationalBusinessDayService operationalDay)
     {
         _db = db;
         _tenantContext = tenantContext;
         _planillaPdf = planillaPdf;
+        _operationalDay = operationalDay;
     }
 
     public async Task<DailyClosureReportDto> GetDailyReportAsync(
@@ -44,18 +48,17 @@ public sealed class DailyClosureService : IDailyClosureService
     {
         var tenantId = ResolveTenantId();
         var userId = ResolveUserId();
-
-        var openShifts = await _db.CashierShifts.AnyAsync(
-            s => s.TenantId == tenantId && s.BusinessDate == businessDate && s.Status == CashierShiftStatus.Open,
-            cancellationToken);
-        if (openShifts)
-            throw new InvalidOperationException("Close all cashier shifts before closing the day.");
+        var currentDay = await _operationalDay.ResolveAsync(cancellationToken);
+        var readiness = await DailyCloseReadiness.EvaluateAsync(
+            _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
+        if (!readiness.CanClose)
+            throw new InvalidOperationException(DailyCloseReadiness.FirstBlockerOrDefault(readiness));
 
         var closure = await _db.DailyClosures
             .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.BusinessDate == businessDate, cancellationToken);
 
         if (closure?.Status == DailyClosureStatus.Closed)
-            throw new InvalidOperationException("This operational day is already closed.");
+            throw new InvalidOperationException("Este día operativo ya está cerrado.");
 
         if (closure is null)
         {
@@ -76,7 +79,8 @@ public sealed class DailyClosureService : IDailyClosureService
 
         var nextBusinessDate = businessDate.AddDays(1);
         var settings = await GetOrCreateTenantSettingsAsync(tenantId, cancellationToken);
-        settings.ActiveOperationalBusinessDate = nextBusinessDate;
+        if (businessDate >= currentDay.BusinessDate)
+            settings.ActiveOperationalBusinessDate = nextBusinessDate;
         await _db.SaveChangesAsync(cancellationToken);
 
         try
@@ -89,7 +93,9 @@ public sealed class DailyClosureService : IDailyClosureService
         }
 
         var report = await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
-        report.NextOperationalBusinessDate = nextBusinessDate;
+        report.NextOperationalBusinessDate = businessDate >= currentDay.BusinessDate
+            ? nextBusinessDate
+            : currentDay.BusinessDate;
         return report;
     }
 
@@ -171,6 +177,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 s.CountedCash,
                 s.ExpectedCash,
                 s.CashierDisplayName,
+                s.IsForceClosed,
                 CashierEmail = s.CashierUser.Email,
             })
             .ToListAsync(cancellationToken);
@@ -280,6 +287,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 RappiSales = shiftPayments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount),
                 CountedCash = shift.CountedCash,
                 CashOverShort = shift.CountedCash - shift.ExpectedCash,
+                IsForceClosed = shift.IsForceClosed,
             };
         }).ToList();
 
@@ -307,9 +315,20 @@ public sealed class DailyClosureService : IDailyClosureService
             vitrinaCafeSales = 0m;
         }
 
+        var currentDay = await _operationalDay.ResolveAsync(cancellationToken);
+        var readiness = await DailyCloseReadiness.EvaluateAsync(
+            _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
+
         return new DailyClosureReportDto
         {
             Closure = closureSummary,
+            CanClose = readiness.CanClose,
+            CloseBlockers = readiness.Blockers,
+            BusyTables = readiness.BusyTables,
+            OpenOrders = readiness.OpenOrders,
+            CurrentOperationalBusinessDate = currentDay.BusinessDate,
+            RequirePriorDayCloseBeforeNewShift = readiness.RequirePriorDayCloseBeforeNewShift,
+            PendingPriorBusinessDate = readiness.PendingPriorBusinessDate,
             TotalSales = totalSales,
             VitrinaCafeSales = vitrinaCafeSales,
             SeparateVitrinaCafeSales = separateVitrina,

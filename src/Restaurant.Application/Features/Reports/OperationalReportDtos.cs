@@ -42,6 +42,7 @@ public sealed class IngredientsReportDto
 
 public sealed class PurchasesReportRowDto
 {
+    public Guid PurchaseId { get; set; }
     public DateTime PurchasedAtUtc { get; set; }
     public string BillNumber { get; set; } = string.Empty;
     public string ProviderName { get; set; } = string.Empty;

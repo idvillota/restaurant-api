@@ -376,7 +376,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Subtotal).HasPrecision(18, 2);
             e.Property(x => x.TaxAmount).HasPrecision(18, 2);
             e.Property(x => x.Total).HasPrecision(18, 2);
-            e.HasIndex(x => new { x.TenantId, x.BillNumber }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.BillNumber });
             e.HasIndex(x => new { x.TenantId, x.PurchasedAtUtc });
             e.HasIndex(x => new { x.TenantId, x.PaymentDateUtc });
         });
@@ -431,6 +431,10 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.CounterPagerNumber).HasMaxLength(4);
             e.Property(x => x.CounterNotificationError).HasMaxLength(300);
             e.HasIndex(x => new { x.TenantId, x.DiningTableId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.DiningTableId })
+                .IsUnique()
+                .HasDatabaseName("UX_SalesOrders_OpenDiningTable")
+                .HasFilter("\"DiningTableId\" IS NOT NULL AND \"Status\" IN (0, 1)");
             e.HasIndex(x => new { x.TenantId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.ClosedAtUtc });
         });
@@ -535,12 +539,14 @@ public sealed class ApplicationDbContext : DbContext
         modelBuilder.Entity<CashierShift>(e =>
         {
             e.HasOne(x => x.CashierUser).WithMany().HasForeignKey(x => x.CashierUserId);
+            e.HasOne(x => x.ClosedByUser).WithMany().HasForeignKey(x => x.ClosedByUserId);
             e.Property(x => x.OpeningFloat).HasPrecision(18, 2);
             e.Property(x => x.CashierDisplayName).HasMaxLength(120);
             e.Property(x => x.ExpectedCash).HasPrecision(18, 2);
             e.Property(x => x.CountedCash).HasPrecision(18, 2);
             e.Property(x => x.ClosingNotes).HasMaxLength(500);
             e.Property(x => x.ClosurePdfRelativePath).HasMaxLength(500);
+            e.Property(x => x.IsForceClosed).HasDefaultValue(false);
             e.HasIndex(x => new { x.TenantId, x.CashierUserId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.BusinessDate });
         });

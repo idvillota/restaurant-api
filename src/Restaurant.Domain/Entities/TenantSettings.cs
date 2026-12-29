@@ -66,8 +66,8 @@ public class TenantSettings : ITenantScoped
     public StockControlMode StockControlMode { get; set; } = StockControlMode.Ingredients;
 
     /// <summary>
-    /// When true, a blank purchase bill number is replaced with COMPRA-yyyyMMdd-0001.
-    /// When false (default), the provider invoice number is required.
+    /// Legacy flag. Purchase create always suggests COMPRA-yyyyMMdd-0001 and accepts a blank
+    /// number (the API then assigns the next consecutive). Kept so existing tenant rows stay valid.
     /// </summary>
     public bool AutoGeneratePurchaseBillNumbers { get; set; }
 

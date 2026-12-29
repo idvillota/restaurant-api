@@ -444,13 +444,23 @@ public sealed class CashierShiftServiceTests
         var leftoverId = await AddShiftAsync(fx, cashierId, prior, CashierShiftStatus.Open);
 
         var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
-        var report = await sut.ForceCloseShiftAsync(leftoverId, "arqueo gerente");
+        var report = await sut.ForceCloseShiftAsync(
+            leftoverId,
+            new ForceCloseCashierShiftDto
+            {
+                CountedCash = 40m,
+                Reason = "arqueo gerente",
+                ConfirmCashierUnavailable = true,
+            });
 
         Assert.Equal(CashierShiftStatus.Closed, report.Shift.Status);
-        Assert.Equal(report.Shift.ExpectedCash, report.Shift.CountedCash);
-        Assert.Equal(0m, report.Shift.CashOverShort);
+        Assert.Equal(40m, report.Shift.CountedCash);
+        Assert.Equal(50m, report.Shift.ExpectedCash);
+        Assert.Equal(-10m, report.Shift.CashOverShort);
+        Assert.True(report.Shift.IsForceClosed);
         var stored = await fx.Db.CashierShifts.SingleAsync(s => s.Id == leftoverId);
         Assert.Contains("arqueo gerente", stored.ClosingNotes);
+        Assert.Equal(managerId, stored.ClosedByUserId);
     }
 
     [Fact]
@@ -471,6 +481,50 @@ public sealed class CashierShiftServiceTests
 
         Assert.Equal(prior, context.PendingPriorBusinessDate);
         Assert.Equal(leftoverId, Assert.Single(context.PendingPriorOpenShifts).Id);
+        Assert.Equal(leftoverId, context.MyPendingCloseShift?.Id);
+        Assert.Null(context.MyOpenShift);
+    }
+
+    [Fact]
+    public async Task OpenShiftAsync_blocks_when_cashier_has_leftover_open_shift()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var today = (await operationalDay.ResolveAsync()).BusinessDate;
+        await AddShiftAsync(fx, userId, today.AddDays(-1), CashierShiftStatus.Open);
+
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 10m }));
+        Assert.Contains("turno pendiente", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var context = await sut.GetBusinessDayContextAsync();
+        Assert.NotNull(context.MyPendingCloseShift);
+        Assert.Null(context.MyOpenShift);
+    }
+
+    [Fact]
+    public async Task CloseShiftAsync_allows_owner_to_close_leftover_shift_after_cutoff()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var prior = (await operationalDay.ResolveAsync()).BusinessDate.AddDays(-1);
+        var leftoverId = await AddShiftAsync(fx, userId, prior, CashierShiftStatus.Open);
+
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var report = await sut.CloseShiftAsync(leftoverId, new CloseCashierShiftDto { CountedCash = 50m });
+
+        Assert.Equal(CashierShiftStatus.Closed, report.Shift.Status);
+        Assert.Equal(50m, report.Shift.CountedCash);
+        Assert.False(report.Shift.IsForceClosed);
     }
 
     [Fact]

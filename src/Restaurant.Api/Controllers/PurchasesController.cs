@@ -22,6 +22,10 @@ public sealed class PurchasesController : ControllerBase
         CancellationToken cancellationToken = default) =>
         Ok(await _service.ListAsync(query, cancellationToken));
 
+    [HttpGet("next-bill-number")]
+    public async Task<ActionResult<object>> SuggestNextBillNumber(CancellationToken cancellationToken = default) =>
+        Ok(new { billNumber = await _service.SuggestNextBillNumberAsync(cancellationToken) });
+
     [HttpGet("{id:guid}")]
     public async Task<ActionResult<PurchaseDto>> GetById(Guid id, CancellationToken cancellationToken = default)
     {

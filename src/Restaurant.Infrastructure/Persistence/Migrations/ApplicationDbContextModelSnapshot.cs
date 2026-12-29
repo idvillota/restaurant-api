@@ -320,6 +320,9 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ClosedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("ClosingNotes")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -355,9 +358,16 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsForceClosed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.HasKey("Id");
 
                     b.HasIndex("CashierUserId");
+
+                    b.HasIndex("ClosedByUserId");
 
                     b.HasIndex("TenantId", "BusinessDate");
 
@@ -1935,8 +1945,7 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ProviderId");
 
-                    b.HasIndex("TenantId", "BillNumber")
-                        .IsUnique();
+                    b.HasIndex("TenantId", "BillNumber");
 
                     b.HasIndex("TenantId", "PaymentDateUtc");
 
@@ -2254,6 +2263,11 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                     b.HasIndex("TenantId", "Status");
 
                     b.HasIndex("TenantId", "DiningTableId", "Status");
+
+                    b.HasIndex("TenantId", "DiningTableId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_SalesOrders_OpenDiningTable")
+                        .HasFilter("\"DiningTableId\" IS NOT NULL AND \"Status\" IN (0, 1)");
 
                     b.ToTable("SalesOrders");
                 });
@@ -2882,7 +2896,13 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("Restaurant.Domain.Entities.User", "ClosedByUser")
+                        .WithMany()
+                        .HasForeignKey("ClosedByUserId");
+
                     b.Navigation("CashierUser");
+
+                    b.Navigation("ClosedByUser");
                 });
 
             modelBuilder.Entity("Restaurant.Domain.Entities.ComboGroup", b =>

@@ -23,8 +23,13 @@ public sealed class CloseCashierShiftDto
 
 public sealed class ForceCloseCashierShiftDto
 {
-    [MaxLength(500)]
-    public string? Notes { get; set; }
+    [Range(0, double.MaxValue)]
+    public decimal CountedCash { get; set; }
+
+    [Required, MaxLength(500)]
+    public string Reason { get; set; } = string.Empty;
+
+    public bool ConfirmCashierUnavailable { get; set; }
 }
 
 public sealed class CashierShiftSummaryDto
@@ -41,6 +46,9 @@ public sealed class CashierShiftSummaryDto
     public decimal? CountedCash { get; set; }
     public decimal? CashOverShort { get; set; }
     public bool HasClosurePdf { get; set; }
+    public bool IsForceClosed { get; set; }
+    public string? ClosedByEmail { get; set; }
+    public string? ClosingNotes { get; set; }
 }
 
 public sealed class ShiftPaymentLineDto
@@ -152,6 +160,22 @@ public sealed class DailyShiftRollupDto
     public decimal RappiSales { get; set; }
     public decimal? CountedCash { get; set; }
     public decimal? CashOverShort { get; set; }
+    public bool IsForceClosed { get; set; }
+}
+
+public sealed class DailyClosureBusyTableDto
+{
+    public Guid Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public bool IsDeliverySlot { get; set; }
+}
+
+public sealed class DailyClosureOpenOrderDto
+{
+    public Guid Id { get; set; }
+    public string Number { get; set; } = string.Empty;
+    public bool IsDelivery { get; set; }
+    public bool IsCounterPickup { get; set; }
 }
 
 public sealed class DailyClosureReportDto
@@ -160,6 +184,13 @@ public sealed class DailyClosureReportDto
     public DateOnly? NextOperationalBusinessDate { get; set; }
 
     public DailyClosureSummaryDto Closure { get; set; } = null!;
+    public bool CanClose { get; set; }
+    public IReadOnlyList<string> CloseBlockers { get; set; } = [];
+    public IReadOnlyList<DailyClosureBusyTableDto> BusyTables { get; set; } = [];
+    public IReadOnlyList<DailyClosureOpenOrderDto> OpenOrders { get; set; } = [];
+    public DateOnly CurrentOperationalBusinessDate { get; set; }
+    public bool RequirePriorDayCloseBeforeNewShift { get; set; }
+    public DateOnly? PendingPriorBusinessDate { get; set; }
     public decimal TotalSales { get; set; }
     public decimal VitrinaCafeSales { get; set; }
     public bool SeparateVitrinaCafeSales { get; set; }
@@ -217,4 +248,7 @@ public sealed class BusinessDayContextDto
     public DateOnly? PendingPriorBusinessDate { get; set; }
 
     public IReadOnlyList<PendingPriorOpenShiftDto> PendingPriorOpenShifts { get; set; } = [];
+
+    /// <summary>Open shift from a previous operational date that this cashier must close with a real arqueo.</summary>
+    public CashierShiftSummaryDto? MyPendingCloseShift { get; set; }
 }
