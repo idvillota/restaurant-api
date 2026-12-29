@@ -428,6 +428,10 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.CounterPagerNumber).HasMaxLength(4);
             e.Property(x => x.CounterNotificationError).HasMaxLength(300);
             e.HasIndex(x => new { x.TenantId, x.DiningTableId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.DiningTableId })
+                .IsUnique()
+                .HasDatabaseName("UX_SalesOrders_OpenDiningTable")
+                .HasFilter("\"DiningTableId\" IS NOT NULL AND \"Status\" IN (0, 1)");
             e.HasIndex(x => new { x.TenantId, x.Status });
             e.HasIndex(x => new { x.TenantId, x.ClosedAtUtc });
         });

@@ -1,6 +1,7 @@
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Restaurant.Application.Common;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Features.Crm.Customers;
@@ -98,6 +99,7 @@ public sealed class SalesOrderService : ISalesOrderService
                 o.DiningTableId,
                 o.Number,
                 o.Total,
+                o.OpenedAtUtc,
                 o.IsDelivery,
                 o.DeliveryCustomerName,
                 o.DeliveryAddress,
@@ -118,7 +120,24 @@ public sealed class SalesOrderService : ISalesOrderService
 
         var orderByTable = openOrders
             .Where(o => o.DiningTableId.HasValue)
-            .ToDictionary(o => o.DiningTableId!.Value);
+            .GroupBy(o => o.DiningTableId!.Value)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var ordered = g.OrderBy(o => o.OpenedAtUtc).ThenBy(o => o.Id).ToList();
+                    if (ordered.Count > 1)
+                    {
+                        _logger?.LogWarning(
+                            "Table {TableId} has {OpenOrderCount} open orders ({OrderIds}). Using {KeptOrderId} for the floor summary.",
+                            g.Key,
+                            ordered.Count,
+                            string.Join(", ", ordered.Select(o => o.Id)),
+                            ordered[0].Id);
+                    }
+
+                    return ordered[0];
+                });
 
         return tables
             .Select(t =>
@@ -149,11 +168,13 @@ public sealed class SalesOrderService : ISalesOrderService
             .ToList();
     }
 
-    public Task<SalesOrderDto?> GetOpenByTableIdAsync(Guid tableId, CancellationToken cancellationToken = default) =>
-        LoadOrderDtoAsync(
-            o => o.DiningTableId == tableId &&
-                 (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open),
-            cancellationToken);
+    public async Task<SalesOrderDto?> GetOpenByTableIdAsync(Guid tableId, CancellationToken cancellationToken = default)
+    {
+        var openOrderId = await FindOpenOrderIdForTableAsync(tableId, cancellationToken);
+        return openOrderId is { } id
+            ? await GetByIdAsync(id, cancellationToken)
+            : null;
+    }
 
     public Task<SalesOrderDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
         LoadOrderDtoAsync(o => o.Id == id, cancellationToken);
@@ -163,47 +184,22 @@ public sealed class SalesOrderService : ISalesOrderService
         await EnsureSalonOperationsAllowedAsync(cancellationToken);
         await EnsureTableServiceTenantAsync(cancellationToken);
 
-        var table = await _tables.GetByIdAsync(tableId, cancellationToken);
-        if (table is null || !table.IsActive)
-            throw new InvalidOperationException("Table was not found or is inactive.");
-        if (table.IsDeliverySlot)
-            throw new InvalidOperationException("Use el flujo de domicilio para este pedido.");
-
-        var existingActive = await _orders.Query()
-            .AnyAsync(
-                o => o.DiningTableId == tableId &&
-                     (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open),
+        try
+        {
+            return await ExecuteInTransactionAsync(
+                ct => StartOrderForTableCoreAsync(tableId, ct),
                 cancellationToken);
-        if (existingActive)
-            throw new InvalidOperationException("This table already has an active order.");
-
-        if (table.Status != ETableStatus.Busy)
-        {
-            TableStatusTransitions.EnsureCanTransition(table.Status, ETableStatus.Busy);
-            table.Status = ETableStatus.Busy;
-            _tables.Update(table);
         }
-
-        var orderId = Guid.NewGuid();
-        var number = await GenerateOrderNumberAsync(cancellationToken);
-        var now = DateTime.UtcNow;
-
-        var order = new SalesOrder
+        catch (DbUpdateException ex) when (IsOpenDiningTableUniqueViolation(ex))
         {
-            Id = orderId,
-            DiningTableId = tableId,
-            Number = number,
-            Status = SalesOrderStatus.Draft,
-            OpenedAtUtc = now,
-            Subtotal = 0,
-            TaxAmount = 0,
-            Total = 0,
-        };
-
-        await _orders.AddAsync(order, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        return (await GetByIdAsync(orderId, cancellationToken))!;
+            // PostgreSQL aborts the transaction on unique violation, so the
+            // existing open order is loaded only after the rollback.
+            _db.ChangeTracker.Clear();
+            var racedOrderId = await FindOpenOrderIdForTableAsync(tableId, cancellationToken);
+            if (racedOrderId is { } existingId)
+                return (await GetByIdAsync(existingId, cancellationToken))!;
+            throw;
+        }
     }
 
     public async Task<SalesOrderDto> StartDeliveryOrderAsync(
@@ -214,37 +210,45 @@ public sealed class SalesOrderService : ISalesOrderService
         await EnsureTableServiceTenantAsync(cancellationToken);
 
         var customer = await _customers.UpsertDeliveryProfileAsync(dto, cancellationToken);
-        var slot = await AllocateDeliverySlotAsync(cancellationToken);
 
-        var existingActive = await _orders.Query()
-            .AnyAsync(
-                o => o.DiningTableId == slot.Id &&
-                     (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open),
-                cancellationToken);
-        if (existingActive)
-            throw new InvalidOperationException("No hay cupos de domicilio disponibles. Intente de nuevo.");
-
-        var orderId = Guid.NewGuid();
-        var order = new SalesOrder
+        try
         {
-            Id = orderId,
-            DiningTableId = slot.Id,
-            CustomerId = customer.Id,
-            IsDelivery = true,
-            DeliveryCustomerName = customer.Name,
-            DeliveryPhone = customer.Phone,
-            DeliveryAddress = dto.Address.Trim(),
-            Number = await GenerateOrderNumberAsync(cancellationToken),
-            Status = SalesOrderStatus.Draft,
-            OpenedAtUtc = DateTime.UtcNow,
-            Subtotal = 0,
-            TaxAmount = 0,
-            Total = 0,
-        };
+            return await ExecuteInTransactionAsync(async ct =>
+            {
+                var slot = await AllocateDeliverySlotAsync(ct);
+                await LockDiningTableAsync(slot.Id, ct);
 
-        await _orders.AddAsync(order, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return (await GetByIdAsync(orderId, cancellationToken))!;
+                var existingActive = await FindOpenOrderIdForTableAsync(slot.Id, ct);
+                if (existingActive is not null)
+                    throw new InvalidOperationException("No hay cupos de domicilio disponibles. Intente de nuevo.");
+
+                var orderId = Guid.NewGuid();
+                var order = new SalesOrder
+                {
+                    Id = orderId,
+                    DiningTableId = slot.Id,
+                    CustomerId = customer.Id,
+                    IsDelivery = true,
+                    DeliveryCustomerName = customer.Name,
+                    DeliveryPhone = customer.Phone,
+                    DeliveryAddress = dto.Address.Trim(),
+                    Number = await GenerateOrderNumberAsync(ct),
+                    Status = SalesOrderStatus.Draft,
+                    OpenedAtUtc = DateTime.UtcNow,
+                    Subtotal = 0,
+                    TaxAmount = 0,
+                    Total = 0,
+                };
+
+                await _orders.AddAsync(order, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+                return (await GetByIdAsync(orderId, ct))!;
+            }, cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsOpenDiningTableUniqueViolation(ex))
+        {
+            throw new InvalidOperationException("No hay cupos de domicilio disponibles. Intente de nuevo.");
+        }
     }
 
     public async Task<SalesOrderDto> StartCounterOrderAsync(
@@ -669,7 +673,7 @@ public sealed class SalesOrderService : ISalesOrderService
         if (dto.TargetTableId == Guid.Empty)
             throw new InvalidOperationException("Debe indicar la mesa de destino.");
 
-        var sourceOrder = await OrderWithLinesQuery(tracked: true)
+        var sourceOrder = await OrderWithLinesQuery(tracked: false)
             .FirstOrDefaultAsync(o => o.Id == sourceOrderId, cancellationToken);
 
         if (sourceOrder is null)
@@ -687,6 +691,31 @@ public sealed class SalesOrderService : ISalesOrderService
         if (sourceTableId == dto.TargetTableId)
             throw new InvalidOperationException("La mesa de destino debe ser distinta a la mesa actual.");
 
+        return await ExecuteInTransactionAsync(
+            ct => RelocateOrderCoreAsync(sourceOrderId, sourceTableId, dto, ct),
+            cancellationToken);
+    }
+
+    private async Task<RelocateOrderResultDto?> RelocateOrderCoreAsync(
+        Guid sourceOrderId,
+        Guid sourceTableId,
+        RelocateOrderDto dto,
+        CancellationToken cancellationToken)
+    {
+        var firstLock = sourceTableId.CompareTo(dto.TargetTableId) < 0 ? sourceTableId : dto.TargetTableId;
+        var secondLock = firstLock == sourceTableId ? dto.TargetTableId : sourceTableId;
+        await LockDiningTableAsync(firstLock, cancellationToken);
+        await LockDiningTableAsync(secondLock, cancellationToken);
+
+        var sourceOrder = await OrderWithLinesQuery(tracked: true)
+            .FirstOrDefaultAsync(o => o.Id == sourceOrderId, cancellationToken);
+        if (sourceOrder is null)
+            return null;
+        if (sourceOrder.Status is not (SalesOrderStatus.Draft or SalesOrderStatus.Open))
+            throw new InvalidOperationException("Solo se pueden mover pedidos activos (borrador o abiertos).");
+        if (sourceOrder.DiningTableId != sourceTableId)
+            throw new InvalidOperationException("El pedido ya no está en la mesa de origen.");
+
         var sourceTable = await _tables.GetByIdAsync(sourceTableId, cancellationToken)
             ?? throw new InvalidOperationException("No se encontró la mesa de origen.");
 
@@ -700,10 +729,12 @@ public sealed class SalesOrderService : ISalesOrderService
         await EnsureNoOpenBillForOrderAsync(sourceOrder.Id, cancellationToken);
 
         var targetOrder = await OrderWithLinesQuery(tracked: true)
-            .FirstOrDefaultAsync(
+            .Where(
                 o => o.DiningTableId == dto.TargetTableId &&
-                     (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open),
-                cancellationToken);
+                     (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open))
+            .OrderBy(o => o.OpenedAtUtc)
+            .ThenBy(o => o.Id)
+            .FirstOrDefaultAsync(cancellationToken);
 
         var targetBusy = targetOrder is not null
             || targetTable.Status is ETableStatus.Busy or ETableStatus.Reserved;
@@ -772,7 +803,7 @@ public sealed class SalesOrderService : ISalesOrderService
                 _tables.Update(targetTable);
             }
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await SaveRelocateChangesAsync(cancellationToken);
 
             return new RelocateOrderResultDto
             {
@@ -797,7 +828,7 @@ public sealed class SalesOrderService : ISalesOrderService
             _tables.Update(targetTable);
         }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await SaveRelocateChangesAsync(cancellationToken);
 
         return new RelocateOrderResultDto
         {
@@ -1713,6 +1744,111 @@ public sealed class SalesOrderService : ISalesOrderService
         var error = result.Error ?? "No se pudo enviar el aviso.";
         order.CounterNotificationError = error.Length <= 300 ? error : error[..300];
     }
+
+    private async Task<SalesOrderDto> StartOrderForTableCoreAsync(
+        Guid tableId,
+        CancellationToken cancellationToken)
+    {
+        await LockDiningTableAsync(tableId, cancellationToken);
+
+        var table = await _tables.GetByIdAsync(tableId, cancellationToken);
+        if (table is null || !table.IsActive)
+            throw new InvalidOperationException("Table was not found or is inactive.");
+        if (table.IsDeliverySlot)
+            throw new InvalidOperationException("Use el flujo de domicilio para este pedido.");
+
+        var existingOrderId = await FindOpenOrderIdForTableAsync(tableId, cancellationToken);
+        if (existingOrderId is { } openOrderId)
+            return (await GetByIdAsync(openOrderId, cancellationToken))!;
+
+        if (table.Status != ETableStatus.Busy)
+        {
+            TableStatusTransitions.EnsureCanTransition(table.Status, ETableStatus.Busy);
+            table.Status = ETableStatus.Busy;
+            _tables.Update(table);
+        }
+
+        var orderId = Guid.NewGuid();
+        var order = new SalesOrder
+        {
+            Id = orderId,
+            DiningTableId = tableId,
+            Number = await GenerateOrderNumberAsync(cancellationToken),
+            Status = SalesOrderStatus.Draft,
+            OpenedAtUtc = DateTime.UtcNow,
+            Subtotal = 0,
+            TaxAmount = 0,
+            Total = 0,
+        };
+
+        await _orders.AddAsync(order, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return (await GetByIdAsync(orderId, cancellationToken))!;
+    }
+
+    private async Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken)
+    {
+        if (!_db.Database.IsRelational())
+            return await action(cancellationToken);
+
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var result = await action(cancellationToken);
+                await tx.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                await tx.RollbackAsync(cancellationToken);
+                throw;
+            }
+        });
+    }
+
+    private async Task LockDiningTableAsync(Guid tableId, CancellationToken cancellationToken)
+    {
+        if (!_db.Database.IsRelational())
+            return;
+
+        await _db.Database.ExecuteSqlInterpolatedAsync(
+            $@"SELECT 1 FROM ""DiningTables"" WHERE ""Id"" = {tableId} FOR UPDATE",
+            cancellationToken);
+    }
+
+    private Task<Guid?> FindOpenOrderIdForTableAsync(Guid tableId, CancellationToken cancellationToken) =>
+        _orders.Query()
+            .AsNoTracking()
+            .Where(o => o.DiningTableId == tableId &&
+                        (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open))
+            .OrderBy(o => o.OpenedAtUtc)
+            .ThenBy(o => o.Id)
+            .Select(o => (Guid?)o.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task SaveRelocateChangesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsOpenDiningTableUniqueViolation(ex))
+        {
+            throw new InvalidOperationException(
+                "La mesa de destino ya tiene un pedido abierto. Intente de nuevo.");
+        }
+    }
+
+    private static bool IsOpenDiningTableUniqueViolation(DbUpdateException ex) =>
+        ex.InnerException is PostgresException pg &&
+        pg.SqlState == PostgresErrorCodes.UniqueViolation &&
+        string.Equals(pg.ConstraintName, "UX_SalesOrders_OpenDiningTable", StringComparison.Ordinal);
 
     private async Task EnsureSalonOperationsAllowedAsync(CancellationToken cancellationToken)
     {
