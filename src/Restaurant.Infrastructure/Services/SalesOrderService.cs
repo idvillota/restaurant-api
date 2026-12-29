@@ -98,8 +98,6 @@ public sealed class SalesOrderService : ISalesOrderService
                 o.Id,
                 o.DiningTableId,
                 o.Number,
-                o.Status,
-                o.OpenedAtUtc,
                 o.Total,
                 o.OpenedAtUtc,
                 o.IsDelivery,
@@ -125,9 +123,6 @@ public sealed class SalesOrderService : ISalesOrderService
             .GroupBy(o => o.DiningTableId!.Value)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderByDescending(o => o.Status)
-                    .ThenByDescending(o => o.OpenedAtUtc)
-                    .First());
                 g =>
                 {
                     var ordered = g.OrderBy(o => o.OpenedAtUtc).ThenBy(o => o.Id).ToList();
