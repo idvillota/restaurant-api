@@ -24,6 +24,7 @@ public static class FeatureCodes
     public const string InventoryProductMovements = "inventory.product-movements";
     public const string CatalogPublicMenuQr = "catalog.public_menu_qr";
     public const string SettingsTenant = "settings.tenant";
+    public const string BillingHostPay = "billing.host_pay";
     public const string ProcurementPurchases = "procurement.purchases";
     public const string ProcurementProviders = "procurement.providers";
     public const string OrganizationEmployees = "organization.employees";
@@ -60,6 +61,7 @@ public static class FeatureCodes
         InventoryProductMovements,
         CatalogPublicMenuQr,
         SettingsTenant,
+        BillingHostPay,
         ProcurementPurchases,
         ProcurementProviders,
         OrganizationEmployees,

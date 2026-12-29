@@ -70,6 +70,8 @@ public sealed class ApplicationDbContext : DbContext
     public DbSet<DailyClosure> DailyClosures => Set<DailyClosure>();
     public DbSet<CashMovement> CashMovements => Set<CashMovement>();
     public DbSet<StrategicAiReportCache> StrategicAiReportCaches => Set<StrategicAiReportCache>();
+    public DbSet<HostSubscriptionInvoice> HostSubscriptionInvoices => Set<HostSubscriptionInvoice>();
+    public DbSet<PlatformHostBillingSettings> PlatformHostBillingSettings => Set<PlatformHostBillingSettings>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -94,6 +96,7 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Slug).HasMaxLength(120);
             e.Property(x => x.CurrencyCode).HasMaxLength(8);
+            e.Property(x => x.MonthlyHostFee).HasPrecision(18, 2);
         });
 
         modelBuilder.Entity<TenantUser>(e =>
@@ -559,6 +562,26 @@ public sealed class ApplicationDbContext : DbContext
             e.HasIndex(x => new { x.TenantId, x.BusinessDate }).IsUnique();
         });
 
+        modelBuilder.Entity<HostSubscriptionInvoice>(e =>
+        {
+            e.HasOne(x => x.Tenant).WithMany().HasForeignKey(x => x.TenantId);
+            e.Property(x => x.Amount).HasPrecision(18, 2);
+            e.Property(x => x.PaymentReference).HasMaxLength(18).IsRequired();
+            e.Property(x => x.QrPayload).HasMaxLength(800);
+            e.Property(x => x.ReviewNote).HasMaxLength(500);
+            e.HasIndex(x => new { x.TenantId, x.PeriodYear, x.PeriodMonth }).IsUnique();
+            e.HasIndex(x => x.PaymentReference).IsUnique();
+        });
+
+        modelBuilder.Entity<PlatformHostBillingSettings>(e =>
+        {
+            e.Property(x => x.BreBKey).HasMaxLength(40);
+            e.Property(x => x.MerchantName).HasMaxLength(25).IsRequired();
+            e.Property(x => x.City).HasMaxLength(15).IsRequired();
+            e.Property(x => x.PostalCode).HasMaxLength(10);
+            e.Property(x => x.ReviewNotifyEmail).HasMaxLength(256);
+        });
+
         modelBuilder.Entity<CashMovement>(e =>
         {
             e.HasOne(x => x.CashierShift).WithMany(x => x.CashMovements).HasForeignKey(x => x.CashierShiftId);
@@ -832,6 +855,9 @@ public sealed class ApplicationDbContext : DbContext
             e.TenantId == _currentTenant.TenantId);
 
         modelBuilder.Entity<MobileSyncReceipt>().HasQueryFilter(e =>
+            e.TenantId == _currentTenant.TenantId);
+
+        modelBuilder.Entity<HostSubscriptionInvoice>().HasQueryFilter(e =>
             e.TenantId == _currentTenant.TenantId);
     }
 

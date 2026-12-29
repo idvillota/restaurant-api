@@ -152,6 +152,7 @@ app.UseCors();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseMiddleware<TenantResolutionMiddleware>();
+app.UseMiddleware<HostBillingLockMiddleware>();
 
 var productImageOptions = app.Configuration.GetSection(ProductImageOptions.SectionName).Get<ProductImageOptions>()
     ?? new ProductImageOptions();

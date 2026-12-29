@@ -66,6 +66,7 @@ public sealed class AuthServiceTests
                 It.IsAny<string>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
+                It.IsAny<IReadOnlyList<EmailAttachment>?>(),
                 It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         var email = Options.Create(new EmailOptions

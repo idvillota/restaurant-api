@@ -149,8 +149,7 @@ public sealed class AuthService : IAuthService
             Email = user.Email,
             Roles = new[] { SystemRoles.Administrator },
             Permissions = permissions,
-            IsPlatformAdmin = IsPlatformAdminEmail(user.Email) &&
-                SystemRoles.IsGeneralAdministrator([SystemRoles.Administrator]),
+            IsPlatformAdmin = IsPlatformAdminEmail(user.Email),
             BrandTheme = UserPreferences.NormalizeBrandTheme(tenantUser.BrandTheme),
             ColorScheme = UserPreferences.NormalizeColorScheme(tenantUser.ColorScheme),
         };
@@ -294,8 +293,7 @@ public sealed class AuthService : IAuthService
             Email = user.Email,
             Roles = roles,
             Permissions = permissions,
-            IsPlatformAdmin = IsPlatformAdminEmail(user.Email) &&
-                SystemRoles.IsGeneralAdministrator(roles),
+            IsPlatformAdmin = IsPlatformAdminEmail(user.Email),
             BrandTheme = UserPreferences.NormalizeBrandTheme(membership.BrandTheme),
             ColorScheme = UserPreferences.NormalizeColorScheme(membership.ColorScheme),
         };
@@ -402,7 +400,7 @@ public sealed class AuthService : IAuthService
 
         try
         {
-            await _emailSender.SendAsync(user.Email, subject, plain, html, cancellationToken);
+            await _emailSender.SendAsync(user.Email, subject, plain, html, cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {

@@ -21,20 +21,7 @@ public sealed class PlatformAdminAuthorizationTests
     }
 
     [Fact]
-    public async Task Succeeds_for_platform_email_with_administrator_gral_role()
-    {
-        var user = new ClaimsPrincipal(new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.Email, "ops@host.local"),
-            new Claim(ClaimTypes.Role, SystemRoles.Administrator),
-        ],
-        "test"));
-
-        Assert.True(await AuthorizeAsync(user));
-    }
-
-    [Fact]
-    public async Task Fails_for_platform_email_with_administrator_manager_role()
+    public async Task Succeeds_for_platform_email_regardless_of_tenant_role()
     {
         var user = new ClaimsPrincipal(new ClaimsIdentity(
         [
@@ -43,7 +30,7 @@ public sealed class PlatformAdminAuthorizationTests
         ],
         "test"));
 
-        Assert.False(await AuthorizeAsync(user));
+        Assert.True(await AuthorizeAsync(user));
     }
 
     [Fact]

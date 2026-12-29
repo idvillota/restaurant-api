@@ -131,6 +131,9 @@ public static class DependencyInjection
         services.AddScoped<IOperationalReportsService, OperationalReportsService>();
         services.AddScoped<IPublicMenuService, PublicMenuService>();
         services.AddScoped<ITenantInitialDataImportService, TenantInitialDataImportService>();
+        services.AddSingleton<IHostBillingClock, HostBillingClock>();
+        services.AddScoped<IHostBillingService, HostBillingService>();
+        services.AddHostedService<HostBillingWorker>();
 
         return services;
     }
