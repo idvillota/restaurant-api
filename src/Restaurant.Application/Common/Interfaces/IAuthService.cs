@@ -13,6 +13,9 @@ public interface IAuthService
     /// <summary>Platform admin only: issue a new token for another membership (no password).</summary>
     Task<AuthResponseDto> SwitchTenantAsync(SwitchTenantDto dto, CancellationToken cancellationToken = default);
 
+    /// <summary>Platform admin only: issue a console session with no restaurant tenant.</summary>
+    Task<AuthResponseDto> EnterConsoleAsync(CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Always completes without revealing whether the email exists. Sends a one-time reset link when it does.
     /// </summary>

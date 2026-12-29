@@ -150,6 +150,7 @@ public sealed class AuthService : IAuthService
             Roles = new[] { SystemRoles.Administrator },
             Permissions = permissions,
             IsPlatformAdmin = IsPlatformAdminEmail(user.Email),
+            Workspace = AuthWorkspaces.Restaurant,
             BrandTheme = UserPreferences.NormalizeBrandTheme(tenantUser.BrandTheme),
             ColorScheme = UserPreferences.NormalizeColorScheme(tenantUser.ColorScheme),
         };
@@ -176,6 +177,18 @@ public sealed class AuthService : IAuthService
         if (memberships.Count == 0)
             throw new UnauthorizedAccessException("No active tenant memberships.");
 
+        var wantsConsole = string.Equals(
+            dto.Workspace?.Trim(),
+            AuthWorkspaces.Console,
+            StringComparison.OrdinalIgnoreCase);
+        if (wantsConsole)
+        {
+            if (!IsPlatformAdminEmail(user.Email))
+                throw new UnauthorizedAccessException("Solo administradores de plataforma pueden entrar a Consola Hinova.");
+            return BuildConsoleAuthResponse(user);
+        }
+
+        var isPlatformAdmin = IsPlatformAdminEmail(user.Email);
         TenantUser membership;
         if (!string.IsNullOrWhiteSpace(dto.TenantSlug))
         {
@@ -183,21 +196,17 @@ public sealed class AuthService : IAuthService
             membership = memberships.FirstOrDefault(m => m.Tenant.Slug == slug)
                 ?? throw new UnauthorizedAccessException("Tenant not found for this account.");
         }
+        else if (isPlatformAdmin)
+        {
+            throw new WorkspaceRequiredLoginException(ToTenantOptions(memberships));
+        }
         else if (memberships.Count == 1)
         {
             membership = memberships[0];
         }
         else
         {
-            var options = memberships
-                .Select(m => new LoginTenantOptionDto
-                {
-                    Slug = m.Tenant.Slug,
-                    Name = m.Tenant.Name,
-                })
-                .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            throw new MultipleTenantsLoginException(options);
+            throw new MultipleTenantsLoginException(ToTenantOptions(memberships));
         }
 
         return await BuildAuthResponseAsync(user, membership, cancellationToken);
@@ -236,6 +245,13 @@ public sealed class AuthService : IAuthService
             ?? throw new UnauthorizedAccessException("Tenant not found for this account.");
 
         return await BuildAuthResponseAsync(user, membership, cancellationToken);
+    }
+
+    public async Task<AuthResponseDto> EnterConsoleAsync(CancellationToken cancellationToken = default)
+    {
+        var user = await GetCurrentUserOrThrowAsync(cancellationToken);
+        EnsurePlatformAdminEmail(user.Email);
+        return BuildConsoleAuthResponse(user);
     }
 
     private async Task<User> GetCurrentUserOrThrowAsync(CancellationToken cancellationToken)
@@ -294,10 +310,40 @@ public sealed class AuthService : IAuthService
             Roles = roles,
             Permissions = permissions,
             IsPlatformAdmin = IsPlatformAdminEmail(user.Email),
+            Workspace = AuthWorkspaces.Restaurant,
             BrandTheme = UserPreferences.NormalizeBrandTheme(membership.BrandTheme),
             ColorScheme = UserPreferences.NormalizeColorScheme(membership.ColorScheme),
         };
     }
+
+    private AuthResponseDto BuildConsoleAuthResponse(User user)
+    {
+        var token = _jwtTokenService.CreateConsoleAccessToken(user.Id, user.Email);
+        return new AuthResponseDto
+        {
+            AccessToken = token,
+            UserId = user.Id,
+            TenantId = Guid.Empty,
+            TenantSlug = string.Empty,
+            Email = user.Email,
+            Roles = Array.Empty<string>(),
+            Permissions = Array.Empty<string>(),
+            IsPlatformAdmin = true,
+            Workspace = AuthWorkspaces.Console,
+            BrandTheme = UserPreferences.DefaultBrandTheme,
+            ColorScheme = UserPreferences.DefaultColorScheme,
+        };
+    }
+
+    private static List<LoginTenantOptionDto> ToTenantOptions(IEnumerable<TenantUser> memberships) =>
+        memberships
+            .Select(m => new LoginTenantOptionDto
+            {
+                Slug = m.Tenant.Slug,
+                Name = m.Tenant.Name,
+            })
+            .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     private bool IsPlatformAdminEmail(string email)
     {

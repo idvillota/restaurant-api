@@ -14,6 +14,8 @@ public sealed class TenantResolutionMiddlewareTests
     [InlineData("/api/auth/register", false)]
     [InlineData("/api/public/menu/demo", false)]
     [InlineData("/api/platform/tenants/initial-data-template", false)]
+    [InlineData("/api/platform/host-billing", false)]
+    [InlineData("/api/Auth/enter-console", false)]
     [InlineData("/health", false)]
     [InlineData("/swagger/index.html", false)]
     public void RequiresTenant_for_authenticated_paths(string path, bool expected)

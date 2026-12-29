@@ -7,7 +7,7 @@ namespace Restaurant.Api.Controllers;
 
 [ApiController]
 [Route("api/platform/tenants")]
-[RequirePlatformAdmin]
+[RequirePlatformConsole]
 public sealed class PlatformTenantsController : ControllerBase
 {
     private readonly ITenantInitialDataImportService _importService;

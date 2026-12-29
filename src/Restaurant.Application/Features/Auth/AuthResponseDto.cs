@@ -11,6 +11,8 @@ public sealed class AuthResponseDto
     public IReadOnlyList<string> Permissions { get; set; } = Array.Empty<string>();
     /// <summary>True when email is listed in Platform:AdminEmails (cross-tenant ops).</summary>
     public bool IsPlatformAdmin { get; set; }
+    /// <summary>restaurant or console. Console sessions have no restaurant tenant.</summary>
+    public string Workspace { get; set; } = "restaurant";
     public string BrandTheme { get; set; } = string.Empty;
     public string ColorScheme { get; set; } = string.Empty;
 }

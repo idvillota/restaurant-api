@@ -7,7 +7,7 @@ namespace Restaurant.Api.Controllers;
 
 [ApiController]
 [Route("api/platform/host-billing")]
-[RequirePlatformAdmin]
+[RequirePlatformConsole]
 public sealed class PlatformHostBillingController : ControllerBase
 {
     private readonly IHostBillingService _billing;

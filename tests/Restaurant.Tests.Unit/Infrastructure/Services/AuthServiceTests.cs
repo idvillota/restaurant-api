@@ -226,4 +226,86 @@ public sealed class AuthServiceTests
         Assert.Contains(ex.Tenants, t => t.Slug == "cafe-norte");
         Assert.Contains(ex.Tenants, t => t.Slug == "cafe-sur");
     }
+
+    [Fact]
+    public async Task LoginAsync_platform_admin_without_workspace_requires_picker()
+    {
+        using var fx = new NoTenantDbFixture();
+        await SeedFeaturesAsync(fx);
+        var sut = CreateSut(fx);
+        await sut.RegisterTenantAsync(
+            new RegisterTenantDto
+            {
+                TenantName = "Hinova Local",
+                AdminEmail = "idvillota@gmail.com",
+                Password = "Secret123!",
+            });
+
+        var ex = await Assert.ThrowsAsync<WorkspaceRequiredLoginException>(() =>
+            sut.LoginAsync(new LoginDto { Email = "idvillota@gmail.com", Password = "Secret123!" }));
+
+        Assert.Single(ex.Tenants);
+        Assert.Equal("hinova-local", ex.Tenants[0].Slug);
+    }
+
+    [Fact]
+    public async Task LoginAsync_platform_admin_can_enter_console()
+    {
+        using var fx = new NoTenantDbFixture();
+        await SeedFeaturesAsync(fx);
+        var jwt = new Mock<IJwtTokenService>();
+        jwt.Setup(j => j.CreateAccessToken(
+                It.IsAny<Guid>(),
+                It.IsAny<Guid>(),
+                It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(),
+                It.IsAny<IReadOnlyList<string>>()))
+            .Returns("restaurant-token");
+        jwt.Setup(j => j.CreateConsoleAccessToken(It.IsAny<Guid>(), It.IsAny<string>()))
+            .Returns("console-token");
+        var sut = CreateSut(fx, jwt);
+        await sut.RegisterTenantAsync(
+            new RegisterTenantDto
+            {
+                TenantName = "Hinova Local",
+                AdminEmail = "idvillota@gmail.com",
+                Password = "Secret123!",
+            });
+
+        var login = await sut.LoginAsync(new LoginDto
+        {
+            Email = "idvillota@gmail.com",
+            Password = "Secret123!",
+            Workspace = "console",
+        });
+
+        Assert.Equal("console-token", login.AccessToken);
+        Assert.Equal(AuthWorkspaces.Console, login.Workspace);
+        Assert.Equal(Guid.Empty, login.TenantId);
+        Assert.True(login.IsPlatformAdmin);
+        Assert.Empty(login.Permissions);
+    }
+
+    [Fact]
+    public async Task LoginAsync_restaurant_user_cannot_enter_console()
+    {
+        using var fx = new NoTenantDbFixture();
+        await SeedFeaturesAsync(fx);
+        var sut = CreateSut(fx);
+        await sut.RegisterTenantAsync(
+            new RegisterTenantDto
+            {
+                TenantName = "Cafe Central",
+                AdminEmail = "owner@example.com",
+                Password = "Secret123!",
+            });
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            sut.LoginAsync(new LoginDto
+            {
+                Email = "owner@example.com",
+                Password = "Secret123!",
+                Workspace = "console",
+            }));
+    }
 }

@@ -56,9 +56,16 @@ public static class FeatureAuthorizationExtensions
                 policy => policy
                     .RequireAuthenticatedUser()
                     .AddRequirements(new PlatformAdminRequirement()));
+
+            options.AddPolicy(
+                PlatformAuthorizationPolicies.PlatformConsole,
+                policy => policy
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(new PlatformConsoleRequirement()));
         });
 
         services.AddSingleton<IAuthorizationHandler, PlatformAdminAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationHandler, PlatformConsoleAuthorizationHandler>();
 
         return services;
     }

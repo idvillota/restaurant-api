@@ -81,6 +81,20 @@ public sealed class AuthController : ControllerBase
                 tenants = ex.Tenants,
             });
         }
+        catch (WorkspaceRequiredLoginException ex)
+        {
+            _logger.LogInformation(
+                "Login requires workspace selection for platform email: {Email} ({Count} tenants)",
+                dto.Email,
+                ex.Tenants.Count);
+            return BadRequest(new
+            {
+                code = WorkspaceRequiredLoginException.ErrorCode,
+                message = ex.Message,
+                tenants = ex.Tenants,
+                canEnterConsole = true,
+            });
+        }
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning("Login error for email: {Email} - {Message}", dto.Email, ex.Message);
@@ -186,6 +200,8 @@ public sealed class AuthController : ControllerBase
             "Invalid credentials." => "Correo o contraseña incorrectos.",
             "No active tenant memberships." => "No tiene acceso activo a ningún local.",
             "Tenant not found for this account." => "Ese local no está asociado a su cuenta.",
+            "Solo administradores de plataforma pueden entrar a Consola Hinova." =>
+                "Solo administradores de plataforma pueden entrar a Consola Hinova.",
             _ => message,
         };
 
@@ -197,6 +213,26 @@ public sealed class AuthController : ControllerBase
             "Usuario no encontrado." => "Usuario no encontrado.",
             "Solo administradores de plataforma pueden cambiar de local." =>
                 "Solo administradores de plataforma pueden cambiar de local.",
+            "Solo administradores de plataforma pueden entrar a Consola Hinova." =>
+                "Solo administradores de plataforma pueden entrar a Consola Hinova.",
             _ => message,
         };
+
+    /// <summary>Platform admin only: issue a console session with no restaurant tenant.</summary>
+    [Authorize]
+    [RequirePlatformAdmin]
+    [HttpPost("enter-console")]
+    public async Task<ActionResult<AuthResponseDto>> EnterConsole(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await _authService.EnterConsoleAsync(cancellationToken);
+            _logger.LogInformation("Platform admin entered console for {Email}", result.Email);
+            return Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { message = MapSwitchErrorMessage(ex.Message) });
+        }
+    }
 }
