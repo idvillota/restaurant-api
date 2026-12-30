@@ -21,7 +21,11 @@ public interface ICashierShiftService
         bool canVoidClosedShift,
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<CashierProviderOptionDto>> ListActiveProvidersAsync(CancellationToken cancellationToken = default);
-    Task<(Guid ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Own open shift, or the single open shift when the caller may charge on it.
+    /// Administrator Gral. / Administrator with no open shift may checkout with <c>ShiftId</c> null.
+    /// </summary>
+    Task<(Guid? ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Closed-shift arqueo is frozen. Later voids become post-count adjustments and do not rewrite ExpectedCash.

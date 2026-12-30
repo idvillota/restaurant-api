@@ -199,4 +199,82 @@ public sealed class InventoryAvailabilityServiceTests
         Assert.True(result.IsAvailable);
         Assert.Empty(result.Shortages);
     }
+
+    [Fact]
+    public async Task CheckLinesAsync_skips_ingredient_when_tracks_stock_is_false()
+    {
+        using var fx = new TenantDbFixture();
+        var typeId = Guid.NewGuid();
+        var productId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var meatId = Guid.NewGuid();
+        var riceId = Guid.NewGuid();
+
+        fx.Db.ProductTypes.Add(
+            new ProductType { Id = typeId, TenantId = fx.TenantId, Name = "Platos", IsActive = true });
+        fx.Db.Products.Add(
+            new Product
+            {
+                Id = productId,
+                TenantId = fx.TenantId,
+                ProductTypeId = typeId,
+                Name = "Bandeja",
+                CompositionType = EProductType.Prepared,
+                UnitPrice = 20m,
+                IsActive = true,
+            });
+        fx.Db.IngredientCategories.Add(
+            new IngredientCategory { Id = categoryId, TenantId = fx.TenantId, Name = "Cocina", IsActive = true });
+        fx.Db.Ingredients.AddRange(
+            new Ingredient
+            {
+                Id = meatId,
+                TenantId = fx.TenantId,
+                IngredientCategoryId = categoryId,
+                Name = "Carne",
+                Unit = IngredientUnit.Gram,
+                StockQuantity = 200m,
+                TracksStock = true,
+                IsActive = true,
+            },
+            new Ingredient
+            {
+                Id = riceId,
+                TenantId = fx.TenantId,
+                IngredientCategoryId = categoryId,
+                Name = "Arroz",
+                Unit = IngredientUnit.Gram,
+                StockQuantity = 0m,
+                TracksStock = false,
+                IsActive = true,
+            });
+        fx.Db.ProductIngredients.AddRange(
+            new ProductIngredient
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductId = productId,
+                IngredientId = meatId,
+                Quantity = 150m,
+            },
+            new ProductIngredient
+            {
+                Id = Guid.NewGuid(),
+                TenantId = fx.TenantId,
+                ProductId = productId,
+                IngredientId = riceId,
+                Quantity = 80m,
+            });
+        await fx.Db.SaveChangesAsync();
+
+        var sut = new InventoryAvailabilityService(fx.Db);
+        var result = await sut.CheckLinesAsync(
+            new StockAvailabilityCheckDto
+            {
+                Lines = [new StockCheckLineDto { ProductId = productId, Quantity = 1m }],
+            });
+
+        Assert.True(result.IsAvailable);
+        Assert.Empty(result.Shortages);
+    }
 }

@@ -872,7 +872,27 @@ public sealed class CashierShiftServiceTests
     }
 
     [Fact]
-    public async Task Administrator_cannot_charge_when_no_shift_or_two_shifts_are_open()
+    public async Task Administrator_can_charge_without_an_open_shift()
+    {
+        using var fx = new TenantDbFixture();
+        var seedUserId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        fx.TenantContext.UserId = seedUserId;
+        await SeedTenantUserAsync(fx, seedUserId, "seed@test.local");
+        await AddMemberAsync(fx, adminId, "maria@test.local", "Administrator");
+        fx.TenantContext.UserId = adminId;
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var (shiftId, processedBy) = await sut.RequireOpenShiftAsync();
+
+        Assert.Null(shiftId);
+        Assert.Equal(adminId, processedBy);
+    }
+
+    [Fact]
+    public async Task Administrator_cannot_charge_when_two_shifts_are_open()
     {
         using var fx = new TenantDbFixture();
         var cashierId = Guid.NewGuid();
@@ -886,10 +906,6 @@ public sealed class CashierShiftServiceTests
         var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
         var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
 
-        fx.TenantContext.UserId = adminId;
-        var none = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RequireOpenShiftAsync());
-        Assert.Contains("Open a cashier shift", none.Message);
-
         fx.TenantContext.UserId = cashierId;
         await sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 10m });
         fx.TenantContext.UserId = secondCashierId;
@@ -898,6 +914,26 @@ public sealed class CashierShiftServiceTests
         fx.TenantContext.UserId = adminId;
         var two = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RequireOpenShiftAsync());
         Assert.Contains("más de un turno", two.Message);
+    }
+
+    [Fact]
+    public async Task Manager_can_charge_without_an_open_shift()
+    {
+        using var fx = new TenantDbFixture();
+        var seedUserId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        fx.TenantContext.UserId = seedUserId;
+        await SeedTenantUserAsync(fx, seedUserId, "seed@test.local");
+        await AddMemberAsync(fx, managerId, "ana@test.local", "Manager");
+        fx.TenantContext.UserId = managerId;
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var (shiftId, processedBy) = await sut.RequireOpenShiftAsync();
+
+        Assert.Null(shiftId);
+        Assert.Equal(managerId, processedBy);
     }
 
     [Fact]
@@ -919,6 +955,21 @@ public sealed class CashierShiftServiceTests
 
         Assert.Equal(shift.Id, shiftId);
         Assert.Equal(managerId, processedBy);
+    }
+
+    [Fact]
+    public async Task Cashier_cannot_charge_without_an_open_shift()
+    {
+        using var fx = new TenantDbFixture();
+        var cashierId = Guid.NewGuid();
+        fx.TenantContext.UserId = cashierId;
+        await SeedTenantUserAsync(fx, cashierId, "juan@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.RequireOpenShiftAsync());
+        Assert.Contains("Open a cashier shift", ex.Message);
     }
 
     [Fact]

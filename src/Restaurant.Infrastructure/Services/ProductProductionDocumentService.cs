@@ -66,9 +66,9 @@ public sealed class ProductProductionDocumentService : IProductProductionDocumen
         CancellationToken cancellationToken = default)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode != StockControlMode.ProductUnits)
+        if (!StockControlHelper.IsInventoryOn(mode))
             throw new InvalidOperationException(
-                "La producción de productos solo está disponible cuando el control de stock es por unidades de producto.");
+                "La producción de productos solo está disponible con inventario.");
 
         if (dto.Lines.Count == 0)
             throw new InvalidOperationException("El documento debe incluir al menos un producto.");

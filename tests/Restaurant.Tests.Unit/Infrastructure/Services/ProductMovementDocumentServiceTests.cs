@@ -108,7 +108,7 @@ public sealed class ProductMovementDocumentServiceTests
     }
 
     [Fact]
-    public async Task CreateAsync_rejects_when_not_product_units_mode()
+    public async Task CreateAsync_rejects_when_inventory_off()
     {
         using var fx = new TenantDbFixture();
         var userId = Guid.NewGuid();
@@ -120,7 +120,8 @@ public sealed class ProductMovementDocumentServiceTests
         fx.Db.TenantSettings.Add(new TenantSettings
         {
             TenantId = fx.TenantId,
-            StockControlMode = StockControlMode.Ingredients,
+            StockControlMode = StockControlMode.None,
+            InventoryEnabled = false,
             MaxDiscountPercent = 10m,
             OperationalDayCutoffHour = 4,
         });
@@ -168,6 +169,6 @@ public sealed class ProductMovementDocumentServiceTests
                 Lines = [new CreateProductMovementLineDto { ProductId = productId, Quantity = 1m }],
             }));
 
-        Assert.Contains("unidades de producto", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("inventario", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 }

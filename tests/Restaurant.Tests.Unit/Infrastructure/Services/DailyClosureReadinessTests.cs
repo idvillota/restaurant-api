@@ -56,6 +56,55 @@ public sealed class DailyClosureReadinessTests
     }
 
     [Fact]
+    public async Task GetDailyReportAsync_includes_checkout_without_cashier_shift()
+    {
+        using var fx = await SeedAsync();
+        var customerId = Guid.NewGuid();
+        var billId = Guid.NewGuid();
+        var paidAt = DateTime.UtcNow;
+        fx.Db.Customers.Add(new Customer
+        {
+            Id = customerId,
+            TenantId = fx.TenantId,
+            Name = "Cliente",
+            IsActive = true,
+        });
+        fx.Db.Bills.Add(new Bill
+        {
+            Id = billId,
+            TenantId = fx.TenantId,
+            CustomerId = customerId,
+            Number = "ADM-1",
+            Status = BillStatus.Paid,
+            Total = 12_000m,
+            IssuedAtUtc = paidAt,
+            PaidAtUtc = paidAt,
+            CashierShiftId = null,
+            DianConsecutiveNumber = 1,
+        });
+        fx.Db.Payments.Add(new Payment
+        {
+            Id = Guid.NewGuid(),
+            TenantId = fx.TenantId,
+            BillId = billId,
+            Amount = 12_000m,
+            Method = PaymentMethod.Cash,
+            Status = PaymentStatus.Completed,
+            PaidAtUtc = paidAt,
+            CashierShiftId = null,
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var (dailyClosure, _) = CreateSut(fx);
+        var report = await dailyClosure.GetDailyReportAsync(
+            BusinessDayCalculator.ResolveBusinessDate(paidAt, "UTC", 4));
+
+        Assert.Equal(12_000m, report.TotalSales);
+        Assert.Equal(12_000m, report.TotalCashIn);
+        Assert.Contains(report.Payments, p => p.BillNumber == "ADM-1" && p.CashierShiftId is null);
+    }
+
+    [Fact]
     public async Task CloseDailyAsync_rejects_draft_counter_order()
     {
         using var fx = await SeedAsync();

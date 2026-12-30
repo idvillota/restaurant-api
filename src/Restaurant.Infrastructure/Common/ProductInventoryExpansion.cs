@@ -9,8 +9,15 @@ internal static class ProductInventoryExpansion
     internal sealed class ProductCompositionSnapshot
     {
         public required EProductType CompositionType { get; init; }
+        public required bool TracksStock { get; init; }
         public required IReadOnlyList<(Guid IngredientId, decimal Quantity)> Recipe { get; init; }
         public required IReadOnlyList<(Guid ComponentProductId, decimal Quantity)> BundleLines { get; init; }
+    }
+
+    internal sealed class HybridStockDemand
+    {
+        public Dictionary<Guid, decimal> Ingredients { get; } = new();
+        public Dictionary<Guid, decimal> ProductUnits { get; } = new();
     }
 
     internal static async Task AddIngredientDemandAsync(
@@ -57,6 +64,113 @@ internal static class ProductInventoryExpansion
         {
             ExpandProductUnitDemand(requirements, productId, lineQuantity, snapshots, []);
         }
+    }
+
+    /// <summary>
+    /// Recipes deduct tracking ingredients. Products without a tracking recipe deduct units
+    /// when <see cref="Product.TracksStock"/> is set, or when the tenant is legacy ProductUnits.
+    /// </summary>
+    internal static async Task AddHybridDemandAsync(
+        ApplicationDbContext db,
+        HybridStockDemand demand,
+        IReadOnlyList<(Guid ProductId, decimal LineQuantity, HashSet<Guid> ExcludedIngredientIds)> specs,
+        StockControlMode mode,
+        CancellationToken cancellationToken)
+    {
+        if (specs.Count == 0)
+            return;
+
+        var rootProductIds = specs.Select(s => s.ProductId).Distinct().ToList();
+        var snapshots = await LoadCompositionSnapshotsAsync(db, rootProductIds, cancellationToken);
+        var ingredientTrack = await LoadIngredientTrackFlagsAsync(
+            db,
+            snapshots.Values.SelectMany(s => s.Recipe.Select(r => r.IngredientId)),
+            cancellationToken);
+
+        foreach (var (productId, lineQuantity, excluded) in specs)
+        {
+            ExpandHybridDemand(
+                demand,
+                productId,
+                lineQuantity,
+                excluded,
+                snapshots,
+                ingredientTrack,
+                mode,
+                []);
+        }
+    }
+
+    private static void ExpandHybridDemand(
+        HybridStockDemand demand,
+        Guid productId,
+        decimal multiplier,
+        HashSet<Guid> excludedIngredientIds,
+        IReadOnlyDictionary<Guid, ProductCompositionSnapshot> snapshots,
+        IReadOnlyDictionary<Guid, bool> ingredientTracksStock,
+        StockControlMode mode,
+        HashSet<Guid> visitedProducts)
+    {
+        if (!visitedProducts.Add(productId))
+            return;
+
+        if (!snapshots.TryGetValue(productId, out var snapshot))
+            return;
+
+        if (snapshot.CompositionType == EProductType.Bundle)
+        {
+            foreach (var (componentProductId, componentQuantity) in snapshot.BundleLines)
+            {
+                ExpandHybridDemand(
+                    demand,
+                    componentProductId,
+                    multiplier * componentQuantity,
+                    [],
+                    snapshots,
+                    ingredientTracksStock,
+                    mode,
+                    visitedProducts);
+            }
+
+            return;
+        }
+
+        var trackingRecipe = snapshot.Recipe
+            .Where(r => !excludedIngredientIds.Contains(r.IngredientId)
+                && ingredientTracksStock.GetValueOrDefault(r.IngredientId, true))
+            .ToList();
+
+        if (trackingRecipe.Count > 0)
+        {
+            foreach (var (ingredientId, quantity) in trackingRecipe)
+            {
+                var needed = quantity * multiplier;
+                demand.Ingredients[ingredientId] = demand.Ingredients.GetValueOrDefault(ingredientId) + needed;
+            }
+
+            return;
+        }
+
+        var deductUnits = snapshot.TracksStock || mode == StockControlMode.ProductUnits;
+        if (!deductUnits)
+            return;
+
+        demand.ProductUnits[productId] = demand.ProductUnits.GetValueOrDefault(productId) + multiplier;
+    }
+
+    private static async Task<Dictionary<Guid, bool>> LoadIngredientTrackFlagsAsync(
+        ApplicationDbContext db,
+        IEnumerable<Guid> ingredientIds,
+        CancellationToken cancellationToken)
+    {
+        var ids = ingredientIds.Distinct().ToList();
+        if (ids.Count == 0)
+            return [];
+
+        return await db.Ingredients
+            .AsNoTracking()
+            .Where(i => ids.Contains(i.Id))
+            .ToDictionaryAsync(i => i.Id, i => i.TracksStock, cancellationToken);
     }
 
     private static void ExpandProductUnitDemand(
@@ -146,7 +260,7 @@ internal static class ProductInventoryExpansion
     {
         var pending = new Queue<Guid>(rootProductIds);
         var seen = new HashSet<Guid>();
-        var products = new Dictionary<Guid, (EProductType CompositionType, List<(Guid, decimal)> Recipe, List<(Guid, decimal)> Bundle)>();
+        var products = new Dictionary<Guid, (EProductType CompositionType, bool TracksStock, List<(Guid, decimal)> Recipe, List<(Guid, decimal)> Bundle)>();
 
         while (pending.Count > 0)
         {
@@ -164,12 +278,12 @@ internal static class ProductInventoryExpansion
             var productRows = await db.Products
                 .AsNoTracking()
                 .Where(p => batch.Contains(p.Id))
-                .Select(p => new { p.Id, p.CompositionType })
+                .Select(p => new { p.Id, p.CompositionType, p.TracksStock })
                 .ToListAsync(cancellationToken);
 
             foreach (var row in productRows)
             {
-                products[row.Id] = (row.CompositionType, [], []);
+                products[row.Id] = (row.CompositionType, row.TracksStock, [], []);
             }
 
             var recipeRows = await db.ProductIngredients
@@ -206,6 +320,7 @@ internal static class ProductInventoryExpansion
             kvp => new ProductCompositionSnapshot
             {
                 CompositionType = kvp.Value.CompositionType,
+                TracksStock = kvp.Value.TracksStock,
                 Recipe = kvp.Value.Recipe,
                 BundleLines = kvp.Value.Bundle,
             });

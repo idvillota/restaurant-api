@@ -459,7 +459,7 @@ public sealed class CashierShiftService : ICashierShiftService
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<(Guid ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default)
+    public async Task<(Guid? ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default)
     {
         var (tenantId, userId, day) = await ResolveContextAsync(cancellationToken);
         EnsureDayOpen(day);
@@ -491,7 +491,7 @@ public sealed class CashierShiftService : ICashierShiftService
             return (openShiftIds[0], userId);
 
         if (openShiftIds.Count == 0)
-            throw new InvalidOperationException("Open a cashier shift before processing payments.");
+            return (null, userId);
 
         throw new InvalidOperationException(
             "Hay más de un turno abierto. El cobro solo es posible cuando hay un único turno.");

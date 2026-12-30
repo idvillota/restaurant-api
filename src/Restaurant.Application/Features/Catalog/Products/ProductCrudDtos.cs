@@ -46,6 +46,9 @@ public sealed class CreateProductDto
     /// </summary>
     public decimal? MinimumStockQuantity { get; set; }
 
+    /// <summary>When true and there is no tracking recipe, sales deduct finished-goods units.</summary>
+    public bool TracksStock { get; set; }
+
     /// <summary>Required when <see cref="CompositionType"/> is <see cref="EProductType.ChoiceCombo"/>.</summary>
     public List<SetChoiceComboGroupDto>? ChoiceGroups { get; set; }
 }
@@ -94,6 +97,9 @@ public sealed class UpdateProductDto
     /// Low-stock warning. Applied only when the tenant uses product-unit stock. Null clears it.
     /// </summary>
     public decimal? MinimumStockQuantity { get; set; }
+
+    /// <summary>When true and there is no tracking recipe, sales deduct finished-goods units.</summary>
+    public bool TracksStock { get; set; }
 
     /// <summary>Required when <see cref="CompositionType"/> is <see cref="EProductType.ChoiceCombo"/>.</summary>
     public List<SetChoiceComboGroupDto>? ChoiceGroups { get; set; }

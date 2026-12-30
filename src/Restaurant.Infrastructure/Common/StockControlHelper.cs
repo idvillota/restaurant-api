@@ -6,6 +6,8 @@ namespace Restaurant.Infrastructure.Common;
 
 internal static class StockControlHelper
 {
+    internal static bool IsInventoryOn(StockControlMode mode) => mode != StockControlMode.None;
+
     /// <summary>
     /// Resolves effective stock mode. ProductUnits is authoritative when set;
     /// otherwise falls back to InventoryEnabled for legacy rows/tests.
@@ -39,7 +41,7 @@ internal static class StockControlHelper
         if (stockControlMode is int raw && Enum.IsDefined(typeof(StockControlMode), raw))
         {
             settings.StockControlMode = (StockControlMode)raw;
-            settings.InventoryEnabled = settings.StockControlMode == StockControlMode.Ingredients;
+            settings.InventoryEnabled = IsInventoryOn(settings.StockControlMode);
             return;
         }
 

@@ -81,9 +81,9 @@ public sealed class ProductService : IProductService
             .Where(s => s.TenantId == tenantId)
             .Select(s => new { s.TradeName, s.LegalName, s.StockControlMode, s.BarcodesEnabled })
             .FirstOrDefaultAsync(cancellationToken);
-        if (settings is null || settings.StockControlMode != StockControlMode.ProductUnits)
+        if (settings is null || !StockControlHelper.IsInventoryOn(settings.StockControlMode))
             throw new InvalidOperationException(
-                "El stock de productos solo está disponible cuando el control de stock es unidades de producto.");
+                "El stock de productos solo está disponible con inventario.");
 
         var products = await _db.Products.AsNoTracking()
             .Include(p => p.ProductType)
@@ -195,6 +195,7 @@ public sealed class ProductService : IProductService
             UnitPrice = dto.UnitPrice,
             IsActive = true,
             ComboOnly = NormalizeComboOnly(dto.CompositionType, dto.ComboOnly),
+            TracksStock = dto.TracksStock,
         };
         await ApplyMinimumStockAsync(entity, dto.MinimumStockQuantity, cancellationToken);
         await ApplyPostedCostAsync(entity, dto.CostPrice, cancellationToken);
@@ -209,6 +210,7 @@ public sealed class ProductService : IProductService
         if (dto.CompositionType == EProductType.ChoiceCombo)
             await ApplyChoiceGroupsAsync(entity.Id, dto.ChoiceGroups, cancellationToken);
 
+        await DisableUnitStockIfHasRecipeAsync(entity, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         entity = await _products.Query().AsNoTracking().Include(p => p.ProductType).FirstAsync(p => p.Id == entity.Id, cancellationToken);
@@ -252,6 +254,7 @@ public sealed class ProductService : IProductService
         entity.UnitPrice = dto.UnitPrice;
         entity.IsActive = dto.IsActive;
         entity.ComboOnly = NormalizeComboOnly(dto.CompositionType, dto.ComboOnly);
+        entity.TracksStock = dto.TracksStock;
         // Lunch-ticket pack/redeemable flags are managed only via Tiqueteras config.
         await ApplyMinimumStockAsync(entity, dto.MinimumStockQuantity, cancellationToken);
         await ApplyPostedCostAsync(entity, dto.CostPrice, cancellationToken);
@@ -280,6 +283,7 @@ public sealed class ProductService : IProductService
         if (dto.CompositionType == EProductType.ChoiceCombo)
             await ApplyChoiceGroupsAsync(id, dto.ChoiceGroups, cancellationToken);
 
+        await DisableUnitStockIfHasRecipeAsync(entity, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         entity = await _products.Query().AsNoTracking().Include(p => p.ProductType).FirstAsync(p => p.Id == id, cancellationToken);
@@ -379,6 +383,12 @@ public sealed class ProductService : IProductService
         }
 
         await ReplaceRecipeLinesAsync(productId, product.CompositionType, items, cancellationToken);
+        if (product.TracksStock)
+        {
+            product.TracksStock = false;
+            _products.Update(product);
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return await GetRecipeAsync(productId, cancellationToken);
     }
@@ -974,7 +984,7 @@ public sealed class ProductService : IProductService
         decimal? posted,
         CancellationToken cancellationToken)
     {
-        if (!await IsProductUnitsModeAsync(cancellationToken))
+        if (!await IsInventoryModeAsync(cancellationToken))
             return;
 
         if (posted is null)
@@ -989,14 +999,24 @@ public sealed class ProductService : IProductService
         entity.MinimumStockQuantity = decimal.Round(posted.Value, 4, MidpointRounding.AwayFromZero);
     }
 
-    private async Task<bool> IsProductUnitsModeAsync(CancellationToken cancellationToken)
+    private async Task<bool> IsInventoryModeAsync(CancellationToken cancellationToken)
     {
         var tenantId = ResolveTenantId();
         var mode = await _db.TenantSettings.AsNoTracking()
             .Where(s => s.TenantId == tenantId)
             .Select(s => (StockControlMode?)s.StockControlMode)
             .FirstOrDefaultAsync(cancellationToken);
-        return mode == StockControlMode.ProductUnits;
+        return mode is { } value && StockControlHelper.IsInventoryOn(value);
+    }
+
+    private async Task DisableUnitStockIfHasRecipeAsync(Product entity, CancellationToken cancellationToken)
+    {
+        var hasRecipe = await _productIngredients.Query()
+            .AnyAsync(r => r.ProductId == entity.Id, cancellationToken);
+        if (!hasRecipe)
+            return;
+
+        entity.TracksStock = false;
     }
 
     private async Task ApplyPostedCostAsync(Product entity, decimal? postedCost, CancellationToken cancellationToken)

@@ -23,10 +23,16 @@ public class Product : EntityBase, ITenantScoped
     public decimal ManualCostPrice { get; set; }
 
     /// <summary>
-    /// Finished-goods units available when <see cref="Enums.StockControlMode.ProductUnits"/> is on.
-    /// Increased by production documents; decreased on sale.
+    /// Finished-goods units. Increased by production documents; decreased on sale when this
+    /// product uses unit stock (no tracking recipe, or <see cref="TracksStock"/>).
     /// </summary>
     public decimal StockQuantity { get; set; }
+
+    /// <summary>
+    /// When true and the product has no tracking recipe, sales deduct <see cref="StockQuantity"/>.
+    /// Recipes still deduct ingredients that themselves track stock.
+    /// </summary>
+    public bool TracksStock { get; set; }
 
     /// <summary>
     /// Warn when <see cref="StockQuantity"/> is at or below this value.

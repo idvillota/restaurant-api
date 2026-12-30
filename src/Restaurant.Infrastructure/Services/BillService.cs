@@ -769,7 +769,7 @@ public sealed class BillService : IBillService
         CancellationToken cancellationToken)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode == StockControlMode.None)
+        if (!StockControlHelper.IsInventoryOn(mode))
             return;
 
         var distinctLines = order.Lines
@@ -778,58 +778,43 @@ public sealed class BillService : IBillService
             .Where(l => l.Quantity > 0)
             .ToList();
 
-        if (mode == StockControlMode.ProductUnits)
-        {
-            await ApplyProductUnitsDeltaAsync(distinctLines, restock, cancellationToken);
-            return;
-        }
-
-        var requirements = new Dictionary<Guid, decimal>();
         var specs = await ExpandChoiceSpecsAsync(
             distinctLines
                 .Select(l => (l.Id, l.ProductId, l.Quantity, l.ExcludedIngredients.Select(e => e.IngredientId).ToHashSet()))
                 .ToList(),
             cancellationToken);
 
-        await ProductInventoryExpansion.AddIngredientDemandAsync(_db, requirements, specs, cancellationToken);
+        var demand = new ProductInventoryExpansion.HybridStockDemand();
+        await ProductInventoryExpansion.AddHybridDemandAsync(_db, demand, specs, mode, cancellationToken);
 
-        if (requirements.Count == 0)
-            return;
-
-        var ingredientIds = requirements.Keys.ToList();
-        var ingredients = await _db.Ingredients
-            .Where(i => ingredientIds.Contains(i.Id) && i.IsActive)
-            .ToDictionaryAsync(i => i.Id, cancellationToken);
-
-        foreach (var (ingredientId, qty) in requirements)
+        if (demand.Ingredients.Count > 0)
         {
-            if (!ingredients.TryGetValue(ingredientId, out var ingredient))
-                continue;
+            var ingredientIds = demand.Ingredients.Keys.ToList();
+            var ingredients = await _db.Ingredients
+                .Where(i => ingredientIds.Contains(i.Id) && i.IsActive)
+                .ToDictionaryAsync(i => i.Id, cancellationToken);
 
-            ingredient.StockQuantity = restock
-                ? InventoryCosting.AddStock(ingredient.StockQuantity, qty)
-                : InventoryCosting.SubtractStock(ingredient.StockQuantity, qty);
-            _db.Ingredients.Update(ingredient);
+            foreach (var (ingredientId, qty) in demand.Ingredients)
+            {
+                if (!ingredients.TryGetValue(ingredientId, out var ingredient))
+                    continue;
+
+                ingredient.StockQuantity = restock
+                    ? InventoryCosting.AddStock(ingredient.StockQuantity, qty)
+                    : InventoryCosting.SubtractStock(ingredient.StockQuantity, qty);
+                _db.Ingredients.Update(ingredient);
+            }
         }
+
+        if (demand.ProductUnits.Count > 0)
+            await ApplyProductUnitQuantitiesAsync(demand.ProductUnits, restock, cancellationToken);
     }
 
-    private async Task ApplyProductUnitsDeltaAsync(
-        IReadOnlyList<SalesOrderLine> distinctLines,
+    private async Task ApplyProductUnitQuantitiesAsync(
+        Dictionary<Guid, decimal> requirements,
         bool restock,
         CancellationToken cancellationToken)
     {
-        var requirements = new Dictionary<Guid, decimal>();
-        var expanded = await ExpandChoiceSpecsAsync(
-            distinctLines
-                .Select(l => (l.Id, l.ProductId, l.Quantity, new HashSet<Guid>()))
-                .ToList(),
-            cancellationToken);
-        var specs = expanded.Select(l => (l.ProductId, l.Quantity)).ToList();
-        await ProductInventoryExpansion.AddProductUnitDemandAsync(_db, requirements, specs, cancellationToken);
-
-        if (requirements.Count == 0)
-            return;
-
         var productIds = requirements.Keys.ToList();
         var products = await _db.Products
             .Where(p => productIds.Contains(p.Id) && p.IsActive)

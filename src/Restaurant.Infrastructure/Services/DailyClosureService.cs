@@ -253,8 +253,13 @@ public sealed class DailyClosureService : IDailyClosureService
                 Method = p.Method,
                 ExternalReference = p.ExternalReference,
                 PaidAtUtc = p.PaidAtUtc,
+                CashierShiftId = p.ShiftId,
             })
             .ToList();
+
+        var shiftlessRows = await ShiftlessCheckoutPayments.ForBusinessDateAsync(
+            _db, tenantId, businessDate, cancellationToken);
+        payments.AddRange(shiftlessRows.Select(ShiftlessCheckoutPayments.ToLine));
 
         await ShiftPaymentTableCodes.FillMissingAsync(_db, payments, cancellationToken);
 
@@ -276,7 +281,7 @@ public sealed class DailyClosureService : IDailyClosureService
         var vitrinaByBill = separateVitrina
             ? await VitrinaCafeBillTotals.SumByBillAsync(
                 _db,
-                paymentRows.Select(p => p.BillId).Distinct().ToList(),
+                payments.Select(p => p.BillId).Distinct().ToList(),
                 cancellationToken)
             : [];
 

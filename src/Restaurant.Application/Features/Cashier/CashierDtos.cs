@@ -65,6 +65,7 @@ public sealed class ShiftPaymentLineDto
     public PaymentMethod Method { get; set; }
     public string? ExternalReference { get; set; }
     public DateTime PaidAtUtc { get; set; }
+    public Guid? CashierShiftId { get; set; }
 }
 
 public sealed class ShiftTotalsByMethodDto
