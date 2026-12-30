@@ -75,4 +75,10 @@ public sealed class CreatePurchaseDto
 
     [MinLength(1)]
     public List<CreatePurchaseLineDto> Lines { get; set; } = [];
+
+    /// <summary>
+    /// Required when the same provider already has this bill number.
+    /// Without it, create is rejected so the UI can ask for confirmation.
+    /// </summary>
+    public bool AllowDuplicateBill { get; set; }
 }

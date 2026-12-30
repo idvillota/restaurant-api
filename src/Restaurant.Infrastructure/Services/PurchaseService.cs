@@ -114,6 +114,7 @@ public sealed class PurchaseService : IPurchaseService
 
         var purchasedAt = NormalizeUtc(dto.PurchasedAtUtc ?? DateTime.UtcNow);
         var billNumber = await ResolveBillNumberAsync(dto.BillNumber, purchasedAt, cancellationToken);
+        await EnsureDuplicateBillAllowedAsync(dto.ProviderId, provider.Name, billNumber, dto.AllowDuplicateBill, cancellationToken);
 
         var ingredientById = ingredients.ToDictionary(i => i.Id);
         var purchaseId = Guid.NewGuid();
@@ -175,6 +176,9 @@ public sealed class PurchaseService : IPurchaseService
                     throw new InvalidOperationException(
                         $"«{ingredient.Name}» se recarga por producción, no por compra.");
 
+                if (!ingredient.TracksStock)
+                    continue;
+
                 var previousQuantity = ingredient.StockQuantity;
                 var previousUnitCost = ingredient.UnitCost;
                 ingredient.UnitCost = InventoryCosting.ComputeWeightedAverageUnitCost(
@@ -204,6 +208,27 @@ public sealed class PurchaseService : IPurchaseService
 
     public Task<string> SuggestNextBillNumberAsync(CancellationToken cancellationToken = default) =>
         GeneratePurchaseBillNumberAsync(DateTime.UtcNow, cancellationToken);
+
+    internal const string DuplicateBillMessagePrefix = "Ya existe una compra ";
+
+    private async Task EnsureDuplicateBillAllowedAsync(
+        Guid providerId,
+        string providerName,
+        string billNumber,
+        bool allowDuplicateBill,
+        CancellationToken cancellationToken)
+    {
+        var exists = await _purchases.Query()
+            .AsNoTracking()
+            .AnyAsync(
+                p => p.ProviderId == providerId && p.BillNumber.ToLower() == billNumber.ToLower(),
+                cancellationToken);
+        if (!exists || allowDuplicateBill)
+            return;
+
+        throw new InvalidOperationException(
+            $"{DuplicateBillMessagePrefix}{billNumber} de {providerName}. Confirme si desea registrar otra igual.");
+    }
 
     private async Task<string> ResolveBillNumberAsync(
         string? raw,

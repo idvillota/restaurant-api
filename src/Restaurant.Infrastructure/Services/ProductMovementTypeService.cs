@@ -47,7 +47,7 @@ public sealed class ProductMovementTypeService : IProductMovementTypeService
         CreateProductMovementTypeDto dto,
         CancellationToken cancellationToken = default)
     {
-        await EnsureProductUnitsModeAsync(cancellationToken);
+        await EnsureInventoryOnAsync(cancellationToken);
 
         var name = dto.Name.Trim();
         if (await _types.Query().AnyAsync(t => t.IsActive && t.Name == name, cancellationToken))
@@ -72,7 +72,7 @@ public sealed class ProductMovementTypeService : IProductMovementTypeService
         UpdateProductMovementTypeDto dto,
         CancellationToken cancellationToken = default)
     {
-        await EnsureProductUnitsModeAsync(cancellationToken);
+        await EnsureInventoryOnAsync(cancellationToken);
 
         var entity = await _types.GetByIdAsync(id, cancellationToken);
         if (entity is null)
@@ -93,7 +93,7 @@ public sealed class ProductMovementTypeService : IProductMovementTypeService
 
     public async Task<bool> SoftDeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        await EnsureProductUnitsModeAsync(cancellationToken);
+        await EnsureInventoryOnAsync(cancellationToken);
 
         var entity = await _types.GetByIdAsync(id, cancellationToken);
         if (entity is null || !entity.IsActive)
@@ -105,11 +105,11 @@ public sealed class ProductMovementTypeService : IProductMovementTypeService
         return true;
     }
 
-    private async Task EnsureProductUnitsModeAsync(CancellationToken cancellationToken)
+    private async Task EnsureInventoryOnAsync(CancellationToken cancellationToken)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode != StockControlMode.ProductUnits)
+        if (!StockControlHelper.IsInventoryOn(mode))
             throw new InvalidOperationException(
-                "Los movimientos de producto solo están disponibles cuando el control de stock es por unidades de producto.");
+                "Los movimientos de producto solo están disponibles con inventario.");
     }
 }

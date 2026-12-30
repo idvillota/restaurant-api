@@ -954,14 +954,21 @@ public sealed class ProductServiceTests
     }
 
     [Fact]
-    public async Task Stock_report_is_refused_unless_the_tenant_tracks_product_units()
+    public async Task Stock_report_is_refused_when_inventory_is_off()
     {
         using var fx = new TenantDbFixture();
+        fx.Db.TenantSettings.Add(new TenantSettings
+        {
+            TenantId = fx.TenantId,
+            StockControlMode = StockControlMode.None,
+            InventoryEnabled = false,
+        });
+        await fx.Db.SaveChangesAsync();
         var sut = CreateSut(fx);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.BuildStockPdfAsync(false));
 
-        Assert.Contains("unidades de producto", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("inventario", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

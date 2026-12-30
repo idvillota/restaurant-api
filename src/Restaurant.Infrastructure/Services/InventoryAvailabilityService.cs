@@ -20,15 +20,13 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
         CancellationToken cancellationToken = default)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode == StockControlMode.None)
+        if (!StockControlHelper.IsInventoryOn(mode))
             return new StockAvailabilityResultDto { IsAvailable = true };
 
-        var requirements = new Dictionary<Guid, decimal>();
-        await AddDemandFromOpenOrdersAsync(requirements, dto.SalesOrderId, mode, cancellationToken);
-        await AddDemandFromLineDtosAsync(requirements, dto.Lines, mode, cancellationToken);
-        return mode == StockControlMode.ProductUnits
-            ? await BuildProductUnitResultAsync(requirements, cancellationToken)
-            : await BuildIngredientResultAsync(requirements, cancellationToken);
+        var demand = new ProductInventoryExpansion.HybridStockDemand();
+        await AddDemandFromOpenOrdersAsync(demand, dto.SalesOrderId, mode, cancellationToken);
+        await AddDemandFromLineDtosAsync(demand, dto.Lines, mode, cancellationToken);
+        return await BuildHybridResultAsync(demand, cancellationToken);
     }
 
     public Task<StockAvailabilityResultDto> CheckKitchenBatchAsync(
@@ -61,14 +59,12 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
         CancellationToken cancellationToken = default)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode == StockControlMode.None)
+        if (!StockControlHelper.IsInventoryOn(mode))
             return new StockAvailabilityResultDto { IsAvailable = true };
 
-        var requirements = new Dictionary<Guid, decimal>();
-        await AddDemandFromOrderEntitiesAsync(requirements, orders, mode, cancellationToken);
-        return mode == StockControlMode.ProductUnits
-            ? await BuildProductUnitResultAsync(requirements, cancellationToken)
-            : await BuildIngredientResultAsync(requirements, cancellationToken);
+        var demand = new ProductInventoryExpansion.HybridStockDemand();
+        await AddDemandFromOrderEntitiesAsync(demand, orders, mode, cancellationToken);
+        return await BuildHybridResultAsync(demand, cancellationToken);
     }
 
     public void EnsureAvailable(StockAvailabilityResultDto result)
@@ -86,7 +82,7 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
     }
 
     private async Task AddDemandFromOpenOrdersAsync(
-        Dictionary<Guid, decimal> requirements,
+        ProductInventoryExpansion.HybridStockDemand demand,
         Guid? excludeSalesOrderId,
         StockControlMode mode,
         CancellationToken cancellationToken)
@@ -118,7 +114,7 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
             .Select(l => (l.ProductId, l.Quantity, l.ExcludedIngredientIds.ToHashSet()))
             .ToList();
 
-        await AddDemandFromSpecsAsync(requirements, specs, mode, cancellationToken);
+        await AddDemandFromSpecsAsync(demand, specs, mode, cancellationToken);
     }
 
     private async Task<List<SalesOrder>> LoadOrdersWithLinesAsync(
@@ -133,7 +129,7 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
             .ToListAsync(cancellationToken);
 
     private async Task AddDemandFromOrderEntitiesAsync(
-        Dictionary<Guid, decimal> requirements,
+        ProductInventoryExpansion.HybridStockDemand demand,
         IReadOnlyList<SalesOrder> orders,
         StockControlMode mode,
         CancellationToken cancellationToken)
@@ -166,21 +162,21 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
             lineSpecs.Add((line.ProductId, line.Quantity, line.ExcludedIngredients.Select(e => e.IngredientId).ToHashSet()));
         }
 
-        await AddDemandFromSpecsAsync(requirements, lineSpecs, mode, cancellationToken);
+        await AddDemandFromSpecsAsync(demand, lineSpecs, mode, cancellationToken);
     }
 
     private async Task AddDemandFromLineDtosAsync(
-        Dictionary<Guid, decimal> requirements,
+        ProductInventoryExpansion.HybridStockDemand demand,
         IReadOnlyList<StockCheckLineDto> lines,
         StockControlMode mode,
         CancellationToken cancellationToken)
     {
         var specs = lines.Select(l => (l.ProductId, l.Quantity, l.ExcludedIngredientIds.ToHashSet())).ToList();
-        await AddDemandFromSpecsAsync(requirements, specs, mode, cancellationToken);
+        await AddDemandFromSpecsAsync(demand, specs, mode, cancellationToken);
     }
 
     private async Task AddDemandFromSpecsAsync(
-        Dictionary<Guid, decimal> requirements,
+        ProductInventoryExpansion.HybridStockDemand demand,
         IReadOnlyList<(Guid ProductId, decimal Quantity, HashSet<Guid> Excluded)> specs,
         StockControlMode mode,
         CancellationToken cancellationToken)
@@ -188,18 +184,25 @@ public sealed class InventoryAvailabilityService : IInventoryAvailabilityService
         if (specs.Count == 0)
             return;
 
-        if (mode == StockControlMode.ProductUnits)
-        {
-            var unitSpecs = specs.Select(s => (s.ProductId, s.Quantity)).ToList();
-            await ProductInventoryExpansion.AddProductUnitDemandAsync(_db, requirements, unitSpecs, cancellationToken);
-            return;
-        }
-
         var expansionSpecs = specs
             .Select(s => (s.ProductId, s.Quantity, s.Excluded))
             .ToList();
 
-        await ProductInventoryExpansion.AddIngredientDemandAsync(_db, requirements, expansionSpecs, cancellationToken);
+        await ProductInventoryExpansion.AddHybridDemandAsync(_db, demand, expansionSpecs, mode, cancellationToken);
+    }
+
+    private async Task<StockAvailabilityResultDto> BuildHybridResultAsync(
+        ProductInventoryExpansion.HybridStockDemand demand,
+        CancellationToken cancellationToken)
+    {
+        var ingredientResult = await BuildIngredientResultAsync(demand.Ingredients, cancellationToken);
+        var unitResult = await BuildProductUnitResultAsync(demand.ProductUnits, cancellationToken);
+        var shortages = ingredientResult.Shortages.Concat(unitResult.Shortages).ToList();
+        return new StockAvailabilityResultDto
+        {
+            IsAvailable = shortages.Count == 0,
+            Shortages = shortages,
+        };
     }
 
     private async Task<StockAvailabilityResultDto> BuildIngredientResultAsync(

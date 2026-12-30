@@ -63,7 +63,15 @@ public sealed class TenantSettingsService : ITenantSettingsService
         settings.InvoiceNumberPrefix = dto.InvoiceNumberPrefix?.Trim();
         settings.ImpoconsumoPercent = dto.ImpoconsumoPercent;
         settings.ShowOperationalSalesPanel = dto.ShowOperationalSalesPanel;
+        var previousStockMode = settings.StockControlMode;
         StockControlHelper.ApplyToSettings(settings, dto.StockControlMode, dto.InventoryEnabled);
+        if (previousStockMode == StockControlMode.ProductUnits
+            && settings.StockControlMode == StockControlMode.Ingredients)
+        {
+            await _db.Products
+                .Where(p => p.TenantId == settings.TenantId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.TracksStock, true), cancellationToken);
+        }
         settings.AutoGeneratePurchaseBillNumbers = dto.AutoGeneratePurchaseBillNumbers;
         settings.KitchenTicketPrintMode = NormalizePrintMode(dto.KitchenTicketPrintMode);
         settings.ThermalPaperWidthMm = ThermalPaperWidth.Normalize(dto.ThermalPaperWidthMm);

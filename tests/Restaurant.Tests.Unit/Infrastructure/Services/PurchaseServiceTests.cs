@@ -390,6 +390,53 @@ public sealed class PurchaseServiceTests
     }
 
     [Fact]
+    public async Task CreateAsync_skips_stock_when_ingredient_does_not_track()
+    {
+        using var fx = new TenantDbFixture();
+        var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
+        var ingredient = await fx.Db.Ingredients.FindAsync(ingredientId);
+        ingredient!.TracksStock = false;
+        ingredient.StockQuantity = 10m;
+        ingredient.UnitCost = 2m;
+        await fx.Db.SaveChangesAsync();
+
+        var sut = CreateSut(fx);
+        await sut.CreateAsync(MinimalCreateDto(providerId, ingredientId, billNumber: "INV-SKIP"));
+
+        ingredient = await fx.Db.Ingredients.FindAsync(ingredientId);
+        Assert.Equal(10m, ingredient!.StockQuantity);
+        Assert.Equal(2m, ingredient.UnitCost);
+    }
+
+    [Fact]
+    public async Task CreateAsync_rejects_duplicate_bill_for_same_provider_until_confirmed()
+    {
+        using var fx = new TenantDbFixture();
+        var (providerId, ingredientId) = await SeedPurchaseGraphAsync(fx);
+        var sut = CreateSut(fx);
+        await sut.CreateAsync(MinimalCreateDto(providerId, ingredientId, billNumber: "FAC-88"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.CreateAsync(MinimalCreateDto(providerId, ingredientId, billNumber: "FAC-88")));
+        Assert.Contains("Ya existe una compra FAC-88", ex.Message, StringComparison.Ordinal);
+
+        var confirmed = await sut.CreateAsync(
+            new CreatePurchaseDto
+            {
+                ProviderId = providerId,
+                BillNumber = "FAC-88",
+                PurchasedAtUtc = DateTime.UtcNow,
+                AllowDuplicateBill = true,
+                Lines =
+                [
+                    new CreatePurchaseLineDto { IngredientId = ingredientId, Quantity = 1m, UnitPrice = 1m },
+                ],
+            });
+        Assert.Equal("FAC-88", confirmed.BillNumber);
+        Assert.Equal(2, await fx.Db.Purchases.CountAsync(p => p.BillNumber == "FAC-88"));
+    }
+
+    [Fact]
     public async Task SuggestNextBillNumberAsync_returns_compra_day_consecutive()
     {
         using var fx = new TenantDbFixture();

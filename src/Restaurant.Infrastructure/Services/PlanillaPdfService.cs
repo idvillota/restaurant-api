@@ -3,6 +3,7 @@ using QuestPDF.Infrastructure;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Features.Cashier;
 using Restaurant.Domain.Enums;
+using Restaurant.Infrastructure.Common;
 using Restaurant.Infrastructure.Persistence;
 using Restaurant.Infrastructure.Planillas;
 
@@ -285,6 +286,45 @@ public sealed class PlanillaPdfService : IPlanillaPdfService
                     .ToList(),
             };
         }).ToList();
+
+        if (shiftId is null)
+        {
+            var shiftless = await ShiftlessCheckoutPayments.ForBusinessDateAsync(
+                _db, tenantId, businessDate, cancellationToken);
+            if (shiftless.Count > 0)
+            {
+                var shiftlessBillIds = shiftless.Select(p => p.BillId).Distinct().ToList();
+                var extraLines = await _db.BillLines.AsNoTracking()
+                    .Where(l => shiftlessBillIds.Contains(l.BillId))
+                    .Select(l => new { l.BillId, l.ProductTypeName, l.Quantity, l.LineTotal })
+                    .ToListAsync(cancellationToken);
+                inputs.Add(
+                    new PlanillaShiftInput
+                    {
+                        CashierEmail = "Cobro sin turno",
+                        OpenedAtUtc = shiftless[0].PaidAtUtc,
+                        ClosedAtUtc = null,
+                        OpeningFloat = 0m,
+                        Payments = shiftless
+                            .Select(p => new PlanillaPaymentInput
+                            {
+                                BillId = p.BillId,
+                                Amount = p.Amount,
+                                Method = p.Method,
+                            })
+                            .ToList(),
+                        BillLines = extraLines
+                            .Select(l => new PlanillaBillLineInput
+                            {
+                                BillId = l.BillId,
+                                ProductTypeName = l.ProductTypeName,
+                                Quantity = l.Quantity,
+                                LineTotal = l.LineTotal,
+                            })
+                            .ToList(),
+                    });
+            }
+        }
 
         return PlanillaDocumentFactory.Build(
             tenantName,

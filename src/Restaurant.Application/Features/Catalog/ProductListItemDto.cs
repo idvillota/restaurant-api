@@ -21,8 +21,11 @@ public sealed class ProductListItemDto
     public bool ComboOnly { get; set; }
     public int? LunchTicketPackSize { get; set; }
     public bool IsLunchTicketRedeemable { get; set; }
-    /// <summary>Finished-goods units when tenant uses ProductUnits stock mode.</summary>
+    /// <summary>Finished-goods units when this product deducts unit stock.</summary>
     public decimal StockQuantity { get; set; }
+
+    /// <summary>When true and there is no tracking recipe, sales deduct unit stock.</summary>
+    public bool TracksStock { get; set; }
 
     /// <summary>Low-stock warning level. Null means no warning. Only used in product-unit stock mode.</summary>
     public decimal? MinimumStockQuantity { get; set; }

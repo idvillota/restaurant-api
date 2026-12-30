@@ -69,9 +69,9 @@ public sealed class IngredientProductionDocumentService : IIngredientProductionD
         CancellationToken cancellationToken = default)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode != StockControlMode.Ingredients)
+        if (!StockControlHelper.IsInventoryOn(mode))
             throw new InvalidOperationException(
-                "La producción de ingredientes solo está disponible con control por ingredientes.");
+                "La producción de ingredientes solo está disponible con inventario.");
 
         if (dto.Lines.Count == 0)
             throw new InvalidOperationException("El documento debe incluir al menos un ingrediente.");

@@ -65,6 +65,7 @@ public sealed class IngredientService : IIngredientService
             StockQuantity = null,
             ReorderLevel = dto.ReorderLevel,
             StockIntake = dto.StockIntake,
+            TracksStock = dto.TracksStock,
             IsActive = true,
         };
 
@@ -99,6 +100,7 @@ public sealed class IngredientService : IIngredientService
         entity.Unit = dto.Unit!.Value;
         entity.ReorderLevel = dto.ReorderLevel;
         entity.StockIntake = dto.StockIntake;
+        entity.TracksStock = dto.TracksStock;
         entity.IsActive = dto.IsActive;
 
         _ingredients.Update(entity);

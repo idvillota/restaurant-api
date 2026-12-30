@@ -67,7 +67,7 @@ public sealed class ProductsControllerTests
     {
         var mock = new Mock<IProductService>();
         mock.Setup(s => s.BuildStockPdfAsync(false, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("El stock de productos solo está disponible cuando el control de stock es unidades de producto."));
+            .ThrowsAsync(new InvalidOperationException("El stock de productos solo está disponible con inventario."));
         var controller = new ProductsController(mock.Object);
 
         var result = await controller.DownloadStockPdf(false, CancellationToken.None);

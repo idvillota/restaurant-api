@@ -70,9 +70,9 @@ public sealed class ProductMovementDocumentService : IProductMovementDocumentSer
         CancellationToken cancellationToken = default)
     {
         var mode = await StockControlHelper.GetModeAsync(_db, cancellationToken);
-        if (mode != StockControlMode.ProductUnits)
+        if (!StockControlHelper.IsInventoryOn(mode))
             throw new InvalidOperationException(
-                "Los movimientos de producto solo están disponibles cuando el control de stock es por unidades de producto.");
+                "Los movimientos de producto solo están disponibles con inventario.");
 
         if (dto.Lines.Count == 0)
             throw new InvalidOperationException("El documento debe incluir al menos un producto.");

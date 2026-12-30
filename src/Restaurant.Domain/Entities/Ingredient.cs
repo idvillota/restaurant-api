@@ -16,6 +16,9 @@ public class Ingredient : EntityBase, ITenantScoped
     /// <summary>Purchase (default) or in-house production. Sales still deduct via recipes.</summary>
     public IngredientStockIntake StockIntake { get; set; } = IngredientStockIntake.Purchase;
 
+    /// <summary>When false, sales do not deduct or require this ingredient even if it is on a recipe.</summary>
+    public bool TracksStock { get; set; } = true;
+
     public bool IsActive { get; set; } = true;
 
     public IngredientCategory IngredientCategory { get; set; } = null!;
