@@ -61,7 +61,7 @@ public sealed class HostBillingPaySettingsDto
     public string? BreBKey { get; init; }
     public int? BreBKeyType { get; init; }
     public string MerchantName { get; init; } = "Hinova";
-    public string City { get; init; } = "Bogota";
+    public string City { get; init; } = "Bogotá";
     public string? PostalCode { get; init; }
     public string? ReviewNotifyEmail { get; init; }
     public string PayDisplayMode { get; init; } = "Both";
@@ -72,7 +72,7 @@ public sealed class UpdateHostBillingPaySettingsDto
     public string? BreBKey { get; set; }
     public int? BreBKeyType { get; set; }
     public string MerchantName { get; set; } = "Hinova";
-    public string City { get; set; } = "Bogota";
+    public string City { get; set; } = "Bogotá";
     public string? PostalCode { get; set; }
     public string? ReviewNotifyEmail { get; set; }
     public string PayDisplayMode { get; set; } = "Both";

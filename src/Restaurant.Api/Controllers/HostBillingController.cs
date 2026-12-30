@@ -26,7 +26,7 @@ public sealed class HostBillingController : ControllerBase
     {
         var invoice = await _billing.GetCurrentInvoiceAsync(cancellationToken);
         if (invoice is null)
-            return NotFound(new { message = "Este local no tiene cuota HOST configurada." });
+            return NotFound(new { message = "Este local no tiene una membresía HOST configurada." });
         return Ok(invoice);
     }
 

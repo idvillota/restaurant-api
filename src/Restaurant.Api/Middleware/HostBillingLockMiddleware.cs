@@ -39,7 +39,7 @@ public sealed class HostBillingLockMiddleware(RequestDelegate next)
                 {
                     code = "host_billing_locked",
                     message = access.Message
-                        ?? "HOST está suspendido por cuota pendiente.",
+                        ?? "El acceso a HOST está en pausa por membresía pendiente.",
                 },
                 JsonOptions));
     }

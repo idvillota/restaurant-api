@@ -35,7 +35,7 @@ internal static class QuestPdfHostSubscriptionInvoice
                     page.Header().Column(h =>
                     {
                         h.Item().Text(HostProductBranding.ProductName).Bold().FontSize(20).FontColor(Colors.Blue.Darken3);
-                        h.Item().Text("Cuenta de cobro — suscripción ERP").FontSize(12);
+                        h.Item().Text("Cuenta de cobro — membresía HOST").FontSize(12);
                         h.Item().Text(HostProductBranding.VendorName).FontSize(9);
                     });
 
@@ -74,7 +74,7 @@ internal static class QuestPdfHostSubscriptionInvoice
                         column.Item().LineHorizontal(0.6f);
 
                         column.Item().Text($"Documento: {model.PaymentReference}");
-                        column.Item().Text($"Periodo de servicio: {period}");
+                        column.Item().Text($"Período de servicio: {period}");
                         column.Item().Text($"Estado: {status}");
 
                         column.Item().PaddingTop(8).Table(table =>
@@ -94,7 +94,7 @@ internal static class QuestPdfHostSubscriptionInvoice
                                 header.Cell().Background(Colors.Grey.Lighten3).Padding(4).AlignRight().Text("Total").Bold().FontSize(9);
                             });
                             table.Cell().BorderBottom(0.4f).BorderColor(Colors.Grey.Lighten2).Padding(4).Text(
-                                "Suscripción mensual HOST — sistema ERP en la nube (1 local). Incluye uso del software, mesas, caja, inventario según el plan del local y soporte de la mensualidad.");
+                                "Membresía mensual HOST — sistema ERP en la nube (1 local). Incluye uso del software, mesas, caja, inventario según el plan del local y soporte de la mensualidad.");
                             table.Cell().BorderBottom(0.4f).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text("1");
                             table.Cell().BorderBottom(0.4f).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(amount);
                             table.Cell().BorderBottom(0.4f).BorderColor(Colors.Grey.Lighten2).Padding(4).AlignRight().Text(amount);
@@ -104,7 +104,7 @@ internal static class QuestPdfHostSubscriptionInvoice
                         column.Item().Text("El valor corresponde a la cuota mensual pactada. No incluye hardware ni folios DIAN de facturación electrónica del restaurante.")
                             .FontSize(8).Italic();
 
-                        column.Item().PaddingTop(12).Text("Este documento es cuenta de cobro del servicio HOST. No es factura electrónica DIAN del restaurante.")
+                        column.Item().PaddingTop(12).Text("Este documento es una cuenta de cobro de la membresía HOST. No es factura electrónica DIAN del restaurante.")
                             .FontSize(8);
                     });
 

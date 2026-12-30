@@ -64,9 +64,9 @@ public sealed class HostBillingService : IHostBillingService
             ShowInAppReminder = reminder,
             CanOpenPaymentPage = true,
             Message = locked
-                ? "HOST está suspendido por cuota pendiente. Pague o espere la revisión del pago."
+                ? "El acceso a HOST está en pausa por membresía pendiente. Informe el pago o espere la revisión."
                 : reminder
-                    ? "La cuota HOST de este mes sigue pendiente. Pague antes del día 11 para no cerrar el sistema."
+                    ? "La membresía HOST de este mes sigue pendiente. Informe el pago antes del día 11 para no pausar el acceso."
                     : null,
             PeriodYear = current?.PeriodYear,
             PeriodMonth = current?.PeriodMonth,
@@ -91,7 +91,7 @@ public sealed class HostBillingService : IHostBillingService
         var userId = _tenantContext.UserId;
         var today = await LocalTodayAsync(tenantId, cancellationToken);
         var invoice = await EnsureCurrentInvoiceAsync(tenantId, today, cancellationToken)
-            ?? throw new InvalidOperationException("Este local no tiene cuota HOST configurada.");
+            ?? throw new InvalidOperationException("Este local no tiene una membresía HOST configurada.");
 
         if (invoice.Status == HostSubscriptionInvoiceStatus.Paid)
             throw new InvalidOperationException("Esta cuota ya está pagada.");
@@ -105,6 +105,8 @@ public sealed class HostBillingService : IHostBillingService
 
     public async Task RunMaintenanceAsync(CancellationToken cancellationToken = default)
     {
+        await RewriteLegacyReferencesAsync(cancellationToken);
+
         var tenants = await _db.Tenants.IgnoreQueryFilters()
             .Where(t => t.IsActive && t.MonthlyHostFee > 0)
             .Select(t => new { t.Id, t.TimeZoneId, t.MonthlyHostFee, t.Name })
@@ -130,6 +132,8 @@ public sealed class HostBillingService : IHostBillingService
             .ToListAsync(cancellationToken);
 
         var tenantIds = tenants.Select(t => t.Id).ToList();
+        await RewriteLegacyReferencesAsync(cancellationToken);
+
         var invoices = await _db.HostSubscriptionInvoices.IgnoreQueryFilters()
             .Where(i => tenantIds.Contains(i.TenantId))
             .ToListAsync(cancellationToken);
@@ -165,7 +169,7 @@ public sealed class HostBillingService : IHostBillingService
         CancellationToken cancellationToken = default)
     {
         if (monthlyHostFee < 0)
-            throw new InvalidOperationException("La cuota HOST no puede ser negativa.");
+            throw new InvalidOperationException("La membresía HOST no puede ser negativa.");
 
         var tenant = await _db.Tenants.IgnoreQueryFilters()
             .FirstOrDefaultAsync(t => t.Id == tenantId, cancellationToken)
@@ -185,7 +189,7 @@ public sealed class HostBillingService : IHostBillingService
     {
         var invoice = await _db.HostSubscriptionInvoices.IgnoreQueryFilters()
             .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
-            ?? throw new InvalidOperationException("Factura HOST no encontrada.");
+            ?? throw new InvalidOperationException("Cuenta de cobro HOST no encontrada.");
 
         invoice.Status = HostSubscriptionInvoiceStatus.Paid;
         invoice.PaidAtUtc = _clock.UtcNow;
@@ -199,7 +203,7 @@ public sealed class HostBillingService : IHostBillingService
     {
         var invoice = await _db.HostSubscriptionInvoices.IgnoreQueryFilters()
             .FirstOrDefaultAsync(i => i.Id == invoiceId, cancellationToken)
-            ?? throw new InvalidOperationException("Factura HOST no encontrada.");
+            ?? throw new InvalidOperationException("Cuenta de cobro HOST no encontrada.");
 
         invoice.Status = HostSubscriptionInvoiceStatus.Pending;
         invoice.SubmittedForReviewAtUtc = null;
@@ -237,11 +241,11 @@ public sealed class HostBillingService : IHostBillingService
         DateOnly today,
         CancellationToken cancellationToken)
     {
-        var fee = await _db.Tenants.IgnoreQueryFilters()
+        var tenant = await _db.Tenants.IgnoreQueryFilters()
             .Where(t => t.Id == tenantId)
-            .Select(t => t.MonthlyHostFee)
+            .Select(t => new { t.MonthlyHostFee, t.Slug })
             .FirstOrDefaultAsync(cancellationToken);
-        if (fee <= 0)
+        if (tenant is null || tenant.MonthlyHostFee <= 0)
             return null;
 
         var existing = await _db.HostSubscriptionInvoices.IgnoreQueryFilters()
@@ -249,7 +253,10 @@ public sealed class HostBillingService : IHostBillingService
                 i => i.TenantId == tenantId && i.PeriodYear == today.Year && i.PeriodMonth == today.Month,
                 cancellationToken);
         if (existing is not null)
+        {
+            await RewriteLegacyReferenceAsync(existing, tenant.Slug, cancellationToken);
             return existing;
+        }
 
         var invoice = new HostSubscriptionInvoice
         {
@@ -257,10 +264,15 @@ public sealed class HostBillingService : IHostBillingService
             TenantId = tenantId,
             PeriodYear = today.Year,
             PeriodMonth = today.Month,
-            Amount = decimal.Round(fee, 2, MidpointRounding.AwayFromZero),
+            Amount = decimal.Round(tenant.MonthlyHostFee, 2, MidpointRounding.AwayFromZero),
             Status = HostSubscriptionInvoiceStatus.Pending,
         };
-        invoice.PaymentReference = BuildReference(invoice.Id, today.Year, today.Month);
+        invoice.PaymentReference = await NextPaymentReferenceAsync(
+            tenant.Slug,
+            today.Year,
+            today.Month,
+            invoice.Id,
+            cancellationToken);
         var pay = await ResolvePaySourceAsync(cancellationToken);
         invoice.QrPayload = TryBuildQr(pay, invoice.Amount, invoice.PaymentReference);
 
@@ -269,11 +281,66 @@ public sealed class HostBillingService : IHostBillingService
         return invoice;
     }
 
-    private static string BuildReference(Guid invoiceId, int year, int month)
+    private async Task RewriteLegacyReferencesAsync(CancellationToken cancellationToken)
     {
-        var hex = invoiceId.ToString("N")[..10];
-        return $"H{year % 100:00}{month:00}{hex}";
+        var invoices = await _db.HostSubscriptionInvoices.IgnoreQueryFilters()
+            .ToListAsync(cancellationToken);
+        var tenantIds = invoices.Select(i => i.TenantId).Distinct().ToList();
+        var slugs = await _db.Tenants.IgnoreQueryFilters()
+            .Where(t => tenantIds.Contains(t.Id))
+            .ToDictionaryAsync(t => t.Id, t => t.Slug, cancellationToken);
+
+        foreach (var invoice in invoices)
+        {
+            if (!slugs.TryGetValue(invoice.TenantId, out var slug))
+                continue;
+            await RewriteLegacyReferenceAsync(invoice, slug, cancellationToken);
+        }
     }
+
+    private async Task RewriteLegacyReferenceAsync(
+        HostSubscriptionInvoice invoice,
+        string slug,
+        CancellationToken cancellationToken)
+    {
+        if (!HostPaymentReference.IsLegacy(invoice.PaymentReference))
+            return;
+
+        invoice.PaymentReference = await NextPaymentReferenceAsync(
+            slug,
+            invoice.PeriodYear,
+            invoice.PeriodMonth,
+            invoice.Id,
+            cancellationToken);
+        var pay = await ResolvePaySourceAsync(cancellationToken);
+        invoice.QrPayload = TryBuildQr(pay, invoice.Amount, invoice.PaymentReference);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<string> NextPaymentReferenceAsync(
+        string slug,
+        int year,
+        int month,
+        Guid invoiceId,
+        CancellationToken cancellationToken)
+    {
+        var reference = HostPaymentReference.Build(slug, year, month);
+        if (!await PaymentReferenceTakenAsync(reference, invoiceId, cancellationToken))
+            return reference;
+
+        reference = HostPaymentReference.Build(slug, year, month, invoiceId.ToString("N"));
+        if (!await PaymentReferenceTakenAsync(reference, invoiceId, cancellationToken))
+            return reference;
+
+        return HostPaymentReference.Build(invoiceId.ToString("N"), year, month);
+    }
+
+    private Task<bool> PaymentReferenceTakenAsync(
+        string reference,
+        Guid invoiceId,
+        CancellationToken cancellationToken) =>
+        _db.HostSubscriptionInvoices.IgnoreQueryFilters()
+            .AnyAsync(i => i.PaymentReference == reference && i.Id != invoiceId, cancellationToken);
 
     public async Task<HostBillingPaySettingsDto> GetPaySettingsAsync(CancellationToken cancellationToken = default)
     {
@@ -291,12 +358,12 @@ public sealed class HostBillingService : IHostBillingService
         if (key is not null)
         {
             if (dto.BreBKeyType is not { } raw || !Enum.IsDefined(typeof(BreBKeyType), raw))
-                throw new InvalidOperationException("Elige el tipo de llave Bre-B.");
+                throw new InvalidOperationException("Seleccione el tipo de llave Bre-B.");
             keyType = (BreBKeyType)raw;
         }
 
         var merchant = (dto.MerchantName ?? "Hinova").Trim();
-        var city = (dto.City ?? "Bogota").Trim();
+        var city = (dto.City ?? "Bogotá").Trim();
         if (merchant.Length == 0 || city.Length == 0)
             throw new InvalidOperationException("Nombre comercial y ciudad son obligatorios.");
 
@@ -355,7 +422,7 @@ public sealed class HostBillingService : IHostBillingService
             string.IsNullOrWhiteSpace(cfg.BreBKey) ? null : cfg.BreBKey.Trim(),
             type,
             string.IsNullOrWhiteSpace(cfg.MerchantName) ? "Hinova" : cfg.MerchantName.Trim(),
-            string.IsNullOrWhiteSpace(cfg.City) ? "Bogota" : cfg.City.Trim(),
+            string.IsNullOrWhiteSpace(cfg.City) ? "Bogotá" : cfg.City.Trim(),
             cfg.PostalCode,
             HostBillingPayDisplayMode.Both,
             null);
@@ -493,11 +560,11 @@ public sealed class HostBillingService : IHostBillingService
         var local = tenant?.Name ?? "Local";
         var slug = tenant?.Slug ?? "";
         var period = $"{invoice.PeriodMonth:00}/{invoice.PeriodYear}";
-        var subject = $"HOST — {local} marcó Ya pagué ({period})";
+        var subject = $"HOST — {local} informó el pago ({period})";
         var body =
-            $"El local {local} ({slug}) indicó que ya pagó la cuota HOST.\n\n" +
-            $"Periodo: {period}\nValor: ${invoice.Amount:N0}\nReferencia: {invoice.PaymentReference}\n\n" +
-            "Revisa el extracto en Consola Hinova y marca Pagada o Rechazar.";
+            $"El local {local} ({slug}) informó el pago de la membresía HOST.\n\n" +
+            $"Período: {period}\nValor: ${invoice.Amount:N0}\nReferencia: {invoice.PaymentReference}\n\n" +
+            "Revise el extracto en Consola Hinova y marque Pagada o Rechazar.";
 
         try
         {
@@ -566,7 +633,7 @@ public sealed class HostBillingService : IHostBillingService
         if (emails.Count == 0)
         {
             _logger.LogWarning(
-                "HOST invoice {InvoiceId} marked paid but no Pago HOST emails for tenant {TenantId}",
+                "HOST invoice {InvoiceId} marked paid but no Membresía HOST emails for tenant {TenantId}",
                 invoice.Id,
                 invoice.TenantId);
             return;
@@ -587,9 +654,9 @@ public sealed class HostBillingService : IHostBillingService
                 ContentType = "application/pdf",
             },
         };
-        var subject = $"Factura HOST {period} — {tenantName}";
+        var subject = $"Cuenta de cobro HOST {period} — {tenantName}";
         var body =
-            $"Adjunto la cuenta de cobro de la suscripción HOST de {period} para {tenantName}.\n\nValor: ${invoice.Amount:N0}\nReferencia: {invoice.PaymentReference}\n\nHOST\nImplementado por HINOVA.CO";
+            $"Adjunto la cuenta de cobro de la membresía HOST de {period} para {tenantName}.\n\nValor: ${invoice.Amount:N0}\nReferencia: {invoice.PaymentReference}\n\nHOST\nImplementado por HINOVA.CO";
 
         try
         {
@@ -634,18 +701,18 @@ public sealed class HostBillingService : IHostBillingService
         var amount = invoice.Amount.ToString("N0");
         var subject = day switch
         {
-            1 => $"HOST — cuota {period} lista para pagar",
-            6 => $"HOST — recordatorio de cuota {period}",
-            _ => $"HOST — último aviso: el sistema se suspende mañana si no hay pago ({period})",
+            1 => $"HOST — membresía {period} lista para pagar",
+            6 => $"HOST — recordatorio de membresía {period}",
+            _ => $"HOST — recordatorio: mañana se pausa el acceso si la membresía sigue pendiente ({period})",
         };
         var intro = day switch
         {
-            1 => $"Ya está disponible la cuota HOST de {period} para {tenantName}.",
-            6 => $"La cuota HOST de {period} ({tenantName}) sigue pendiente.",
-            _ => $"Mañana a las 00:00 (Colombia) HOST se suspende para {tenantName} si la cuota {period} no está pagada o en revisión.",
+            1 => $"Ya está disponible la membresía HOST de {period} para {tenantName}.",
+            6 => $"La membresía HOST de {period} ({tenantName}) sigue pendiente.",
+            _ => $"Mañana a las 00:00 (Colombia) se pausa el acceso a HOST para {tenantName} si la membresía {period} no está pagada o en revisión.",
         };
         var body =
-            $"{intro}\n\nValor: ${amount}\nReferencia: {invoice.PaymentReference}\nPagar en: {payUrl}\n\nPlazo de pago: días 1 al 5. Alertas en el sistema: 6 al 10.";
+            $"{intro}\n\nValor: ${amount}\nReferencia: {invoice.PaymentReference}\nPagar en: {payUrl}\n\nPlazo de pago: del 1 al 5. Avisos en el sistema: del 6 al 10.";
         return (subject, body);
     }
 

@@ -18,6 +18,6 @@ public sealed class PlatformHostBillingOptions
     public string? BreBKey { get; set; }
     public int? BreBKeyType { get; set; }
     public string MerchantName { get; set; } = "Hinova";
-    public string City { get; set; } = "Bogota";
+    public string City { get; set; } = "Bogotá";
     public string? PostalCode { get; set; }
 }
