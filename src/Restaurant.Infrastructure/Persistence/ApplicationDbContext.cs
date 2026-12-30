@@ -548,6 +548,10 @@ public sealed class ApplicationDbContext : DbContext
             e.Property(x => x.ClosurePdfRelativePath).HasMaxLength(500);
             e.Property(x => x.IsForceClosed).HasDefaultValue(false);
             e.HasIndex(x => new { x.TenantId, x.CashierUserId, x.Status });
+            e.HasIndex(x => new { x.TenantId, x.CashierUserId })
+                .IsUnique()
+                .HasDatabaseName("UX_CashierShifts_OpenCashier")
+                .HasFilter("\"Status\" = 0");
             e.HasIndex(x => new { x.TenantId, x.BusinessDate });
         });
 

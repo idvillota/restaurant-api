@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Restaurant.Application.Common;
 using Restaurant.Application.Features.Cashier;
 using Restaurant.Domain.Enums;
 using Restaurant.Infrastructure.Persistence;
@@ -61,7 +62,6 @@ internal static class DailyCloseReadiness
             db, tenantId, businessDate, currentOperationalDate, cancellationToken);
 
         IReadOnlyList<DailyClosureBusyTableDto> busyTables = [];
-        IReadOnlyList<DailyClosureOpenOrderDto> openOrders = [];
         if (applyLiveFloorCheck)
         {
             busyTables = await db.DiningTables.AsNoTracking()
@@ -80,27 +80,25 @@ internal static class DailyCloseReadiness
                 blockers.Add("Todas las mesas del salón deben estar libres para cerrar el día.");
             if (busyTables.Any(t => t.IsDeliverySlot))
                 blockers.Add("Hay domicilios abiertos. Ciérrelos o cóbrelos antes del cierre diario.");
-
-            openOrders = await db.SalesOrders.AsNoTracking()
-                .Where(o =>
-                    o.TenantId == tenantId
-                    && o.Status == SalesOrderStatus.Open
-                    && (o.IsDelivery || o.IsCounterPickup))
-                .OrderBy(o => o.OpenedAtUtc)
-                .Select(o => new DailyClosureOpenOrderDto
-                {
-                    Id = o.Id,
-                    Number = o.Number,
-                    IsDelivery = o.IsDelivery,
-                    IsCounterPickup = o.IsCounterPickup,
-                })
-                .ToListAsync(cancellationToken);
-
-            if (openOrders.Any(o => o.IsCounterPickup))
-                blockers.Add("Hay pedidos de mostrador abiertos. Ciérrelos o cóbrelos antes del cierre diario.");
-            if (openOrders.Any(o => o.IsDelivery) && !busyTables.Any(t => t.IsDeliverySlot))
-                blockers.Add("Hay domicilios abiertos. Ciérrelos o cóbrelos antes del cierre diario.");
         }
+
+        var openOrders = await LoadUnpaidOrdersAsync(
+            db,
+            tenantId,
+            businessDate,
+            currentOperationalDate,
+            applyLiveFloorCheck,
+            cancellationToken);
+
+        if (openOrders.Any(o => o.IsSalon))
+            blockers.Add(
+                "Hay pedidos de salón pendientes. Cóbreles o cancele los borradores antes del cierre diario.");
+        if (openOrders.Any(o => o.IsCounterPickup))
+            blockers.Add("Hay pedidos de mostrador abiertos. Ciérrelos o cóbrelos antes del cierre diario.");
+        if (openOrders.Any(o => o.IsDelivery) && !busyTables.Any(t => t.IsDeliverySlot))
+            blockers.Add("Hay domicilios abiertos. Ciérrelos o cóbrelos antes del cierre diario.");
+        if (openOrders.Any(o => o.IsDraft))
+            blockers.Add("Cancele los pedidos en borrador abandonados antes del cierre diario.");
 
         return new DailyCloseReadinessResult
         {
@@ -115,6 +113,65 @@ internal static class DailyCloseReadiness
 
     internal static string FirstBlockerOrDefault(DailyCloseReadinessResult result) =>
         result.Blockers.FirstOrDefault() ?? "No se puede cerrar el día operativo.";
+
+    private static async Task<IReadOnlyList<DailyClosureOpenOrderDto>> LoadUnpaidOrdersAsync(
+        ApplicationDbContext db,
+        Guid tenantId,
+        DateOnly businessDate,
+        DateOnly currentOperationalDate,
+        bool applyLiveFloorCheck,
+        CancellationToken cancellationToken)
+    {
+        if (businessDate > currentOperationalDate)
+            return [];
+
+        var rows = await db.SalesOrders.AsNoTracking()
+            .Where(o =>
+                o.TenantId == tenantId
+                && (o.Status == SalesOrderStatus.Draft || o.Status == SalesOrderStatus.Open))
+            .OrderBy(o => o.OpenedAtUtc)
+            .Select(o => new
+            {
+                o.Id,
+                o.Number,
+                o.IsDelivery,
+                o.IsCounterPickup,
+                o.DiningTableId,
+                o.Status,
+                o.OpenedAtUtc,
+            })
+            .ToListAsync(cancellationToken);
+
+        if (!applyLiveFloorCheck && businessDate < currentOperationalDate)
+        {
+            var timeZoneId = await db.Tenants.AsNoTracking()
+                .Where(t => t.Id == tenantId)
+                .Select(t => t.TimeZoneId)
+                .FirstOrDefaultAsync(cancellationToken);
+            var cutoffHour = await db.TenantSettings.AsNoTracking()
+                .Where(s => s.TenantId == tenantId)
+                .Select(s => (int?)s.OperationalDayCutoffHour)
+                .FirstOrDefaultAsync(cancellationToken) ?? 4;
+
+            rows = rows
+                .Where(o =>
+                    BusinessDayCalculator.ResolveBusinessDate(o.OpenedAtUtc, timeZoneId, cutoffHour)
+                    == businessDate)
+                .ToList();
+        }
+
+        return rows
+            .Select(o => new DailyClosureOpenOrderDto
+            {
+                Id = o.Id,
+                Number = o.Number,
+                IsDelivery = o.IsDelivery,
+                IsCounterPickup = o.IsCounterPickup,
+                IsSalon = !o.IsDelivery && !o.IsCounterPickup,
+                IsDraft = o.Status == SalesOrderStatus.Draft,
+            })
+            .ToList();
+    }
 
     private static async Task<bool> ShouldApplyLiveFloorCheckAsync(
         ApplicationDbContext db,

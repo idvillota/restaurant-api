@@ -605,7 +605,7 @@ public sealed class CashierShiftServiceTests
     }
 
     [Fact]
-    public async Task VoidCashMovement_recalculates_expected_cash_on_closed_shift()
+    public async Task VoidCashMovement_keeps_frozen_arqueo_and_exposes_post_count_adjustment()
     {
         using var fx = new TenantDbFixture();
         var userId = Guid.NewGuid();
@@ -629,8 +629,98 @@ public sealed class CashierShiftServiceTests
             canVoidClosedShift: true);
 
         var stored = await fx.Db.CashierShifts.SingleAsync(s => s.Id == shift.Id);
-        Assert.Equal(100m, stored.ExpectedCash);
+        Assert.Equal(70m, stored.ExpectedCash);
         Assert.Equal(70m, stored.CountedCash);
+
+        var report = await sut.GetShiftReportAsync(shift.Id);
+        Assert.Equal(70m, report.Shift.ExpectedCash);
+        Assert.Equal(100m, report.Shift.LiveExpectedCash);
+        Assert.Equal(30m, report.Shift.PostCountAdjustment);
+    }
+
+    [Fact]
+    public async Task CloseShiftAsync_requires_note_when_over_short_is_not_zero()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var shift = await sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 100m });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.CloseShiftAsync(shift.Id, new CloseCashierShiftDto { CountedCash = 90m }));
+        Assert.Contains("nota", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var closed = await sut.CloseShiftAsync(
+            shift.Id,
+            new CloseCashierShiftDto { CountedCash = 90m, ClosingNotes = "Faltante de 10" });
+        Assert.Equal(-10m, closed.Shift.CashOverShort);
+    }
+
+    [Fact]
+    public async Task ForceCloseShiftAsync_rejects_own_shift()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "manager@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var shift = await sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 40m });
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.ForceCloseShiftAsync(
+                shift.Id,
+                new ForceCloseCashierShiftDto
+                {
+                    CountedCash = 40m,
+                    Reason = "No debería aplicar",
+                    ConfirmCashierUnavailable = true,
+                }));
+        Assert.Contains("propio turno", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RecordCashMovementAsync_requires_open_shift_for_drawer_payment()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.RecordCashMovementAsync(new CreateCashMovementDto
+            {
+                MovementType = CashMovementType.PettyCash,
+                Amount = 10m,
+                Description = "Taxi",
+            }));
+        Assert.Contains("turno de caja abierto", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetBusinessDayContext_suggests_previous_counted_cash()
+    {
+        using var fx = new TenantDbFixture();
+        var userId = Guid.NewGuid();
+        fx.TenantContext.UserId = userId;
+        await SeedTenantUserAsync(fx, userId, "cashier@test.local");
+
+        var operationalDay = new OperationalBusinessDayService(fx.Db, fx.TenantContext);
+        var sut = new CashierShiftService(fx.Db, fx.TenantContext, operationalDay, new NoopPlanillaPdfService());
+        var shift = await sut.OpenShiftAsync(new OpenCashierShiftDto { OpeningFloat = 80m });
+        await sut.CloseShiftAsync(shift.Id, new CloseCashierShiftDto { CountedCash = 80m });
+
+        var context = await sut.GetBusinessDayContextAsync();
+        Assert.Equal(80m, context.SuggestedOpeningFloat);
+        Assert.Equal(userId, context.CurrentUserId);
     }
 
     [Fact]

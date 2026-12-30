@@ -66,6 +66,9 @@ public sealed class DiningTableService : IDiningTableService
         if (await _tables.Query().AnyAsync(t => t.Id != id && t.IsActive && t.Code == code, cancellationToken))
             throw new InvalidOperationException("Another active table already uses this code.");
 
+        if (!dto.IsActive)
+            EnsureTableCanDeactivate(entity);
+
         entity.Code = code;
         entity.Capacity = dto.Capacity;
         entity.Zone = dto.Zone?.Trim();
@@ -97,6 +100,8 @@ public sealed class DiningTableService : IDiningTableService
         if (entity is null || !entity.IsActive)
             return false;
 
+        EnsureTableCanDeactivate(entity);
+
         entity.IsActive = false;
         _tables.Update(entity);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -126,6 +131,13 @@ public sealed class DiningTableService : IDiningTableService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return _mapper.Map<IReadOnlyList<DiningTableDto>>(entities.OrderBy(t => t.Code).ToList());
+    }
+
+    private static void EnsureTableCanDeactivate(DiningTable entity)
+    {
+        if (entity.Status == ETableStatus.Busy)
+            throw new InvalidOperationException(
+                "No se puede desactivar una mesa ocupada. Cierre o cobre el pedido primero.");
     }
 
     private static double ClampLayoutPercent(double value) =>

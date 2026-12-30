@@ -86,8 +86,15 @@ public sealed class DiningTablesController : ControllerBase
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> SoftDelete(Guid id, CancellationToken cancellationToken = default)
     {
-        var ok = await _service.SoftDeleteAsync(id, cancellationToken);
-        return ok ? NoContent() : NotFound();
+        try
+        {
+            var ok = await _service.SoftDeleteAsync(id, cancellationToken);
+            return ok ? NoContent() : NotFound();
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(new { message = ex.Message });
+        }
     }
 
     [HttpPatch("layouts")]

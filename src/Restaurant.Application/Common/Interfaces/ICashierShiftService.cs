@@ -24,8 +24,8 @@ public interface ICashierShiftService
     Task<(Guid ShiftId, Guid UserId)> RequireOpenShiftAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Recalculates ExpectedCash when payments change after the shift already closed (e.g. voided bill).
-    /// No-op when the shift is missing or still open.
+    /// Closed-shift arqueo is frozen. Later voids become post-count adjustments and do not rewrite ExpectedCash.
+    /// Kept so bill void can still call this without changing the original count.
     /// </summary>
     Task RefreshClosedShiftExpectedCashAsync(Guid shiftId, CancellationToken cancellationToken = default);
 }

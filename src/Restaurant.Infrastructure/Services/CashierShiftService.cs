@@ -51,6 +51,8 @@ public sealed class CashierShiftService : ICashierShiftService
             ? await PriorOperationalDayCloseGate.ListOpenShiftsAsync(
                 _db, tenantId, priorDate, cancellationToken)
             : [];
+        var suggestedOpeningFloat = await ResolveSuggestedOpeningFloatAsync(
+            tenantId, userId, cancellationToken);
 
         return new BusinessDayContextDto
         {
@@ -60,6 +62,8 @@ public sealed class CashierShiftService : ICashierShiftService
             OperationalDayCutoffHour = day.OperationalDayCutoffHour,
             DailyClosureStatus = day.ClosureStatus,
             OpenShiftsCount = openShiftsCount,
+            CurrentUserId = userId,
+            SuggestedOpeningFloat = suggestedOpeningFloat,
             MyOpenShift = myOpen,
             CashierNameOnShiftEnabled = showShiftName,
             RequirePriorDayCloseBeforeNewShift = requirePriorClose,
@@ -165,7 +169,14 @@ public sealed class CashierShiftService : ICashierShiftService
         };
 
         await _db.CashierShifts.AddAsync(shift, cancellationToken);
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            throw new InvalidOperationException("Ya tiene un turno de caja abierto.");
+        }
 
         return MapSummary(shift, showShiftName, user.Email);
     }
@@ -204,6 +215,10 @@ public sealed class CashierShiftService : ICashierShiftService
 
         if (shift.Status != CashierShiftStatus.Open)
             throw new InvalidOperationException("Este turno ya está cerrado.");
+
+        if (shift.CashierUserId == userId)
+            throw new InvalidOperationException(
+                "No puede forzar el cierre de su propio turno. Ciérrelo con el arqueo normal.");
 
         if (!dto.ConfirmCashierUnavailable)
             throw new InvalidOperationException(
@@ -307,6 +322,10 @@ public sealed class CashierShiftService : ICashierShiftService
                     s.Status == CashierShiftStatus.Open,
                 cancellationToken);
         }
+
+        if (dto.IsCashDrawerPayment && shift is null)
+            throw new InvalidOperationException(
+                "Debe tener un turno de caja abierto para registrar un movimiento de caja.");
 
         if (dto.MovementType == CashMovementType.AdjustmentIn && shift is null)
             throw new InvalidOperationException(
@@ -416,43 +435,17 @@ public sealed class CashierShiftService : ICashierShiftService
         _db.CashMovements.Update(movement);
         await _db.SaveChangesAsync(cancellationToken);
 
-        if (shift is { Status: CashierShiftStatus.Closed })
-            await RecalculateClosedShiftExpectedCashAsync(shift, cancellationToken);
-
         return MapMovement(movement);
     }
 
-    public async Task RefreshClosedShiftExpectedCashAsync(
+    public Task RefreshClosedShiftExpectedCashAsync(
         Guid shiftId,
         CancellationToken cancellationToken = default)
     {
-        var tenantId = ResolveTenantId();
-        var shift = await _db.CashierShifts.FirstOrDefaultAsync(
-            s => s.Id == shiftId && s.TenantId == tenantId,
-            cancellationToken);
-        if (shift is null || shift.Status != CashierShiftStatus.Closed)
-            return;
-
-        await RecalculateClosedShiftExpectedCashAsync(shift, cancellationToken);
-    }
-
-    private async Task RecalculateClosedShiftExpectedCashAsync(
-        CashierShift shift,
-        CancellationToken cancellationToken)
-    {
-        var report = await BuildShiftReportAsync(shift, cancellationToken);
-        shift.ExpectedCash = decimal.Round(ExpectedDrawerCash(report), 2, MidpointRounding.AwayFromZero);
-        _db.CashierShifts.Update(shift);
-        await _db.SaveChangesAsync(cancellationToken);
-
-        try
-        {
-            await _planillaPdf.GenerateShiftPdfAsync(shift.Id, cancellationToken);
-        }
-        catch
-        {
-            // Expected cash is already updated; PDF can be generated on download.
-        }
+        // Arqueo numbers stay frozen after close. Later voids are post-count adjustments.
+        _ = shiftId;
+        _ = cancellationToken;
+        return Task.CompletedTask;
     }
 
     public async Task<IReadOnlyList<CashierProviderOptionDto>> ListActiveProvidersAsync(
@@ -526,10 +519,16 @@ public sealed class CashierShiftService : ICashierShiftService
     {
         var report = await BuildShiftReportAsync(shift, cancellationToken);
         var expectedCash = ExpectedDrawerCash(report);
+        var roundedExpected = decimal.Round(expectedCash, 2, MidpointRounding.AwayFromZero);
+        var roundedCounted = decimal.Round(Math.Max(0, countedCash), 2, MidpointRounding.AwayFromZero);
+        var notes = closingNotes?.Trim();
+        if (roundedCounted != roundedExpected && string.IsNullOrWhiteSpace(notes))
+            throw new InvalidOperationException(
+                "Indique una nota cuando el efectivo contado no coincide con el esperado.");
 
-        shift.ExpectedCash = decimal.Round(expectedCash, 2, MidpointRounding.AwayFromZero);
-        shift.CountedCash = decimal.Round(Math.Max(0, countedCash), 2, MidpointRounding.AwayFromZero);
-        shift.ClosingNotes = closingNotes?.Trim();
+        shift.ExpectedCash = roundedExpected;
+        shift.CountedCash = roundedCounted;
+        shift.ClosingNotes = notes;
         shift.ClosedAtUtc = DateTime.UtcNow;
         shift.ClosedByUserId = closedByUserId;
         shift.IsForceClosed = isForceClosed;
@@ -645,6 +644,19 @@ public sealed class CashierShiftService : ICashierShiftService
         if (summary.ExpectedCash is not null && summary.CountedCash is not null)
             summary.CashOverShort = summary.CountedCash - summary.ExpectedCash;
 
+        if (shift.Status == CashierShiftStatus.Closed && shift.ExpectedCash is not null)
+        {
+            var liveExpected = decimal.Round(
+                shift.OpeningFloat
+                + totalsByMethod.Where(t => t.Method == PaymentMethod.Cash).Sum(t => t.Total)
+                - cashOutflowTotal
+                + cashInflowTotal,
+                2,
+                MidpointRounding.AwayFromZero);
+            summary.LiveExpectedCash = liveExpected;
+            summary.PostCountAdjustment = liveExpected - shift.ExpectedCash;
+        }
+
         return new CashierShiftReportDto
         {
             Shift = summary,
@@ -700,11 +712,40 @@ public sealed class CashierShiftService : ICashierShiftService
             CashOverShort = shift.ExpectedCash is not null && shift.CountedCash is not null
                 ? shift.CountedCash - shift.ExpectedCash
                 : null,
+            LiveExpectedCash = null,
+            PostCountAdjustment = null,
             HasClosurePdf = !string.IsNullOrWhiteSpace(shift.ClosurePdfRelativePath),
             IsForceClosed = shift.IsForceClosed,
             ClosedByEmail = shift.ClosedByUser?.Email,
             ClosingNotes = shift.ClosingNotes,
         };
+    }
+
+    private async Task<decimal?> ResolveSuggestedOpeningFloatAsync(
+        Guid tenantId,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var ownLast = await _db.CashierShifts.AsNoTracking()
+            .Where(s =>
+                s.TenantId == tenantId
+                && s.CashierUserId == userId
+                && s.Status == CashierShiftStatus.Closed
+                && s.CountedCash != null)
+            .OrderByDescending(s => s.ClosedAtUtc)
+            .Select(s => s.CountedCash)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (ownLast is not null)
+            return ownLast;
+
+        return await _db.CashierShifts.AsNoTracking()
+            .Where(s =>
+                s.TenantId == tenantId
+                && s.Status == CashierShiftStatus.Closed
+                && s.CountedCash != null)
+            .OrderByDescending(s => s.ClosedAtUtc)
+            .Select(s => s.CountedCash)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private async Task<bool> IsCashierNameOnShiftEnabledAsync(Guid tenantId, CancellationToken cancellationToken)

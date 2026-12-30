@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Restaurant.Application.Common.Interfaces;
 using Restaurant.Application.Common;
 using Restaurant.Application.Features.Cashier;
@@ -49,39 +51,66 @@ public sealed class DailyClosureService : IDailyClosureService
         var tenantId = ResolveTenantId();
         var userId = ResolveUserId();
         var currentDay = await _operationalDay.ResolveAsync(cancellationToken);
-        var readiness = await DailyCloseReadiness.EvaluateAsync(
-            _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
-        if (!readiness.CanClose)
-            throw new InvalidOperationException(DailyCloseReadiness.FirstBlockerOrDefault(readiness));
+        var nextBusinessDate = businessDate.AddDays(1);
 
-        var closure = await _db.DailyClosures
-            .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.BusinessDate == businessDate, cancellationToken);
-
-        if (closure?.Status == DailyClosureStatus.Closed)
-            throw new InvalidOperationException("Este día operativo ya está cerrado.");
-
-        if (closure is null)
+        IDbContextTransaction? transaction = null;
+        if (_db.Database.IsRelational())
         {
-            closure = new DailyClosure
-            {
-                Id = Guid.NewGuid(),
-                TenantId = tenantId,
-                BusinessDate = businessDate,
-                Status = DailyClosureStatus.Open,
-            };
-            await _db.DailyClosures.AddAsync(closure, cancellationToken);
+            transaction = await _db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT 1 FROM \"TenantSettings\" WHERE \"TenantId\" = {tenantId} FOR UPDATE",
+                cancellationToken);
         }
 
-        closure.Status = DailyClosureStatus.Closed;
-        closure.ClosedAtUtc = DateTime.UtcNow;
-        closure.ClosedByUserId = userId;
-        closure.Notes = dto.Notes?.Trim();
+        try
+        {
+            var readiness = await DailyCloseReadiness.EvaluateAsync(
+                _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
+            if (!readiness.CanClose)
+                throw new InvalidOperationException(DailyCloseReadiness.FirstBlockerOrDefault(readiness));
 
-        var nextBusinessDate = businessDate.AddDays(1);
-        var settings = await GetOrCreateTenantSettingsAsync(tenantId, cancellationToken);
-        if (businessDate >= currentDay.BusinessDate)
-            settings.ActiveOperationalBusinessDate = nextBusinessDate;
-        await _db.SaveChangesAsync(cancellationToken);
+            var preview = await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
+            if (preview.RequiresOverShortAcknowledgement && !dto.AcknowledgeOverShort)
+                throw new InvalidOperationException(
+                    "Confirme la diferencia de caja del día antes de cerrar.");
+
+            var closure = await _db.DailyClosures
+                .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.BusinessDate == businessDate, cancellationToken);
+
+            if (closure?.Status == DailyClosureStatus.Closed)
+                throw new InvalidOperationException("Este día operativo ya está cerrado.");
+
+            if (closure is null)
+            {
+                closure = new DailyClosure
+                {
+                    Id = Guid.NewGuid(),
+                    TenantId = tenantId,
+                    BusinessDate = businessDate,
+                    Status = DailyClosureStatus.Open,
+                };
+                await _db.DailyClosures.AddAsync(closure, cancellationToken);
+            }
+
+            closure.Status = DailyClosureStatus.Closed;
+            closure.ClosedAtUtc = DateTime.UtcNow;
+            closure.ClosedByUserId = userId;
+            closure.Notes = dto.Notes?.Trim();
+            closure.PlanillaOverShort = preview.TotalCashOverShort;
+
+            var settings = await GetOrCreateTenantSettingsAsync(tenantId, cancellationToken);
+            if (businessDate >= currentDay.BusinessDate)
+                settings.ActiveOperationalBusinessDate = nextBusinessDate;
+            await _db.SaveChangesAsync(cancellationToken);
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
+        }
+        finally
+        {
+            if (transaction is not null)
+                await transaction.DisposeAsync();
+        }
 
         try
         {
@@ -171,9 +200,11 @@ public sealed class DailyClosureService : IDailyClosureService
             .Select(s => new
             {
                 s.Id,
+                s.CashierUserId,
                 s.OpenedAtUtc,
                 s.ClosedAtUtc,
                 s.Status,
+                s.OpeningFloat,
                 s.CountedCash,
                 s.ExpectedCash,
                 s.CashierDisplayName,
@@ -268,9 +299,33 @@ public sealed class DailyClosureService : IDailyClosureService
                 generalSales = collected;
                 vitrinaSales = 0m;
             }
+            var cashSales = shiftPayments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount);
+            var shiftOutflows = outflows
+                .Where(m =>
+                    m.CashierShiftId == shift.Id
+                    && m.IsCashDrawerPayment
+                    && m.VoidedAtUtc is null)
+                .Sum(m => m.Amount);
+            var shiftInflows = inflows
+                .Where(m =>
+                    m.CashierShiftId == shift.Id
+                    && m.IsCashDrawerPayment
+                    && m.VoidedAtUtc is null)
+                .Sum(m => m.Amount);
+            decimal? postCount = null;
+            if (shift.Status == CashierShiftStatus.Closed && shift.ExpectedCash is not null)
+            {
+                var liveExpected = decimal.Round(
+                    shift.OpeningFloat + cashSales - shiftOutflows + shiftInflows,
+                    2,
+                    MidpointRounding.AwayFromZero);
+                postCount = liveExpected - shift.ExpectedCash;
+            }
+
             return new DailyShiftRollupDto
             {
                 ShiftId = shift.Id,
+                CashierUserId = shift.CashierUserId,
                 CashierEmail = showShiftName
                     ? string.IsNullOrWhiteSpace(shift.CashierDisplayName)
                         ? shift.CashierEmail
@@ -279,14 +334,17 @@ public sealed class DailyClosureService : IDailyClosureService
                 OpenedAtUtc = shift.OpenedAtUtc,
                 ClosedAtUtc = shift.ClosedAtUtc,
                 Status = shift.Status,
+                OpeningFloat = shift.OpeningFloat,
                 TotalSales = generalSales,
                 VitrinaCafeSales = vitrinaSales,
-                CashSales = shiftPayments.Where(p => p.Method == PaymentMethod.Cash).Sum(p => p.Amount),
+                CashSales = cashSales,
                 CardSales = shiftPayments.Where(p => p.Method == PaymentMethod.Card).Sum(p => p.Amount),
                 TransferSales = shiftPayments.Where(p => p.Method == PaymentMethod.Transfer).Sum(p => p.Amount),
                 RappiSales = shiftPayments.Where(p => p.Method == PaymentMethod.Rappi).Sum(p => p.Amount),
+                ExpectedCash = shift.ExpectedCash,
                 CountedCash = shift.CountedCash,
                 CashOverShort = shift.CountedCash - shift.ExpectedCash,
+                PostCountAdjustment = postCount,
                 IsForceClosed = shift.IsForceClosed,
             };
         }).ToList();
@@ -319,6 +377,13 @@ public sealed class DailyClosureService : IDailyClosureService
         var readiness = await DailyCloseReadiness.EvaluateAsync(
             _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
 
+        var closedRollups = shiftRollups.Where(s => s.Status == CashierShiftStatus.Closed).ToList();
+        var totalOpeningFloat = closedRollups.Sum(s => s.OpeningFloat);
+        var totalExpectedCash = closedRollups.Sum(s => s.ExpectedCash ?? 0m);
+        var totalCountedCash = closedRollups.Sum(s => s.CountedCash ?? 0m);
+        var totalCashOverShort = closedRollups.Sum(s => s.CashOverShort ?? 0m);
+        var totalPostCountAdjustment = closedRollups.Sum(s => s.PostCountAdjustment ?? 0m);
+
         return new DailyClosureReportDto
         {
             Closure = closureSummary,
@@ -341,6 +406,12 @@ public sealed class DailyClosureService : IDailyClosureService
             TotalCashOutflows = totalOutflows,
             TotalCashInflows = totalInflows,
             NetCash = totalCash + totalInflows - totalOutflows,
+            TotalOpeningFloat = totalOpeningFloat,
+            TotalExpectedCash = totalExpectedCash,
+            TotalCountedCash = totalCountedCash,
+            TotalCashOverShort = totalCashOverShort,
+            TotalPostCountAdjustment = totalPostCountAdjustment,
+            RequiresOverShortAcknowledgement = totalCashOverShort != 0m,
             Shifts = shiftRollups,
             CashOutflows = outflows.Select(MapMovement).ToList(),
             CashInflows = inflows.Select(MapMovement).ToList(),

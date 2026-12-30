@@ -53,4 +53,27 @@ public sealed class DiningTableServiceTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             sut.SetStatusAsync(tableId, ETableStatus.Reserved));
     }
+
+    [Fact]
+    public async Task SoftDeleteAsync_rejects_busy_table()
+    {
+        using var fx = new TenantDbFixture();
+        var tableId = Guid.NewGuid();
+        fx.Db.DiningTables.Add(
+            new DiningTable
+            {
+                Id = tableId,
+                TenantId = fx.TenantId,
+                Code = "T-3",
+                Capacity = 4,
+                Status = ETableStatus.Busy,
+                IsActive = true,
+            });
+        await fx.Db.SaveChangesAsync();
+
+        var sut = new DiningTableService(fx.Repository<DiningTable>(), fx.UnitOfWork, fx.Mapper);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.SoftDeleteAsync(tableId));
+        Assert.Contains("ocupada", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

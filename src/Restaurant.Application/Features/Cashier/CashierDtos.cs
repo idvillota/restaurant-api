@@ -45,6 +45,10 @@ public sealed class CashierShiftSummaryDto
     public decimal? ExpectedCash { get; set; }
     public decimal? CountedCash { get; set; }
     public decimal? CashOverShort { get; set; }
+    /// <summary>Live expected cash after later voids. Null while the shift is open.</summary>
+    public decimal? LiveExpectedCash { get; set; }
+    /// <summary>Live expected cash minus the frozen arqueo. Null while the shift is open.</summary>
+    public decimal? PostCountAdjustment { get; set; }
     public bool HasClosurePdf { get; set; }
     public bool IsForceClosed { get; set; }
     public string? ClosedByEmail { get; set; }
@@ -148,18 +152,22 @@ public sealed class DailyClosureSummaryDto
 public sealed class DailyShiftRollupDto
 {
     public Guid ShiftId { get; set; }
+    public Guid CashierUserId { get; set; }
     public string CashierEmail { get; set; } = string.Empty;
     public DateTime OpenedAtUtc { get; set; }
     public DateTime? ClosedAtUtc { get; set; }
     public CashierShiftStatus Status { get; set; }
+    public decimal OpeningFloat { get; set; }
     public decimal TotalSales { get; set; }
     public decimal VitrinaCafeSales { get; set; }
     public decimal CashSales { get; set; }
     public decimal CardSales { get; set; }
     public decimal TransferSales { get; set; }
     public decimal RappiSales { get; set; }
+    public decimal? ExpectedCash { get; set; }
     public decimal? CountedCash { get; set; }
     public decimal? CashOverShort { get; set; }
+    public decimal? PostCountAdjustment { get; set; }
     public bool IsForceClosed { get; set; }
 }
 
@@ -176,6 +184,8 @@ public sealed class DailyClosureOpenOrderDto
     public string Number { get; set; } = string.Empty;
     public bool IsDelivery { get; set; }
     public bool IsCounterPickup { get; set; }
+    public bool IsSalon { get; set; }
+    public bool IsDraft { get; set; }
 }
 
 public sealed class DailyClosureReportDto
@@ -203,6 +213,12 @@ public sealed class DailyClosureReportDto
     public decimal TotalCashOutflows { get; set; }
     public decimal TotalCashInflows { get; set; }
     public decimal NetCash { get; set; }
+    public decimal TotalOpeningFloat { get; set; }
+    public decimal TotalExpectedCash { get; set; }
+    public decimal TotalCountedCash { get; set; }
+    public decimal TotalCashOverShort { get; set; }
+    public decimal TotalPostCountAdjustment { get; set; }
+    public bool RequiresOverShortAcknowledgement { get; set; }
     public IReadOnlyList<DailyShiftRollupDto> Shifts { get; set; } = [];
     public IReadOnlyList<CashMovementDto> CashOutflows { get; set; } = [];
     public IReadOnlyList<CashMovementDto> CashInflows { get; set; } = [];
@@ -213,6 +229,8 @@ public sealed class CloseDailyClosureDto
 {
     [MaxLength(500)]
     public string? Notes { get; set; }
+
+    public bool AcknowledgeOverShort { get; set; }
 }
 
 public sealed class PendingPriorOpenShiftDto
@@ -233,7 +251,11 @@ public sealed class BusinessDayContextDto
     public int OperationalDayCutoffHour { get; set; }
     public DailyClosureStatus DailyClosureStatus { get; set; }
     public int OpenShiftsCount { get; set; }
+    public Guid CurrentUserId { get; set; }
     public CashierShiftSummaryDto? MyOpenShift { get; set; }
+
+    /// <summary>Last counted cash for this cashier, or the last counted cash in the tenant.</summary>
+    public decimal? SuggestedOpeningFloat { get; set; }
 
     /// <summary>
     /// When true, opening a shift should collect a typed cashier display name.

@@ -373,6 +373,11 @@ namespace Restaurant.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId", "CashierUserId", "Status");
 
+                    b.HasIndex("TenantId", "CashierUserId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_CashierShifts_OpenCashier")
+                        .HasFilter("\"Status\" = 0");
+
                     b.ToTable("CashierShifts");
                 });
 
