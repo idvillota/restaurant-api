@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Restaurant.Api.Authorization;
 using Restaurant.Application.Authorization;
@@ -7,7 +8,7 @@ using Restaurant.Application.Features.Sales.Bills;
 namespace Restaurant.Api.Controllers;
 
 [ApiController]
-[RequireFeature(FeatureCodes.SettingsTenant)]
+[Authorize]
 [Route("api/tenant/settings")]
 public sealed class TenantSettingsController : ControllerBase
 {
@@ -16,10 +17,16 @@ public sealed class TenantSettingsController : ControllerBase
     public TenantSettingsController(ITenantSettingsService service) => _service = service;
 
     [HttpGet]
-    public async Task<ActionResult<TenantSettingsDto>> Get(CancellationToken cancellationToken = default) =>
-        Ok(await _service.GetAsync(cancellationToken));
+    public async Task<ActionResult<TenantSettingsDto>> Get(CancellationToken cancellationToken = default)
+    {
+        if (User.HasClaim(PermissionClaims.Type, FeatureCodes.SettingsTenant))
+            return Ok(await _service.GetAsync(cancellationToken));
+
+        return Ok(await _service.GetOperatingAsync(cancellationToken));
+    }
 
     [HttpPut]
+    [RequireFeature(FeatureCodes.SettingsTenant)]
     public async Task<ActionResult<TenantSettingsDto>> Update(
         [FromBody] UpdateTenantSettingsDto dto,
         CancellationToken cancellationToken = default)
@@ -38,6 +45,7 @@ public sealed class TenantSettingsController : ControllerBase
     }
 
     [HttpPut("logo")]
+    [RequireFeature(FeatureCodes.SettingsTenant)]
     [RequestSizeLimit(6 * 1024 * 1024)]
     public async Task<ActionResult<TenantSettingsDto>> SetLogo(
         IFormFile file,
@@ -58,6 +66,7 @@ public sealed class TenantSettingsController : ControllerBase
     }
 
     [HttpDelete("logo")]
+    [RequireFeature(FeatureCodes.SettingsTenant)]
     public async Task<ActionResult<TenantSettingsDto>> RemoveLogo(
         CancellationToken cancellationToken = default) =>
         Ok(await _service.RemoveLogoAsync(cancellationToken));

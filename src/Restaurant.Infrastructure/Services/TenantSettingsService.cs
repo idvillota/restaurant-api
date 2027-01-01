@@ -36,6 +36,16 @@ public sealed class TenantSettingsService : ITenantSettingsService
         return Map(settings);
     }
 
+    public async Task<TenantSettingsDto> GetOperatingAsync(CancellationToken cancellationToken = default)
+    {
+        var tenantId = ResolveTenantId();
+        var settings = await _db.TenantSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.TenantId == tenantId, cancellationToken);
+        settings ??= await GetOrCreateSettingsAsync(cancellationToken);
+        return Map(settings).ToOperatingRead();
+    }
+
     public async Task<TenantSettingsDto> UpdateAsync(
         UpdateTenantSettingsDto dto,
         CancellationToken cancellationToken = default)

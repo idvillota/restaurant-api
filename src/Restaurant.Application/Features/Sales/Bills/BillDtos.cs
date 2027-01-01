@@ -87,6 +87,34 @@ public sealed class TenantSettingsDto
     public string? BreBKey { get; set; }
 
     public int? BreBKeyType { get; set; }
+
+    /// <summary>
+    /// Operating flags and display fields for roles that cannot read full tenant settings.
+    /// Tax, DIAN, Bre-B, printer, address, and phone are omitted.
+    /// </summary>
+    public TenantSettingsDto ToOperatingRead() =>
+        new()
+        {
+            TenantId = TenantId,
+            OperationalDayCutoffHour = OperationalDayCutoffHour,
+            TradeName = TradeName,
+            LegalName = LegalName,
+            LogoUrl = LogoUrl,
+            ShowOperationalSalesPanel = ShowOperationalSalesPanel,
+            InventoryEnabled = InventoryEnabled,
+            StockControlMode = StockControlMode,
+            KitchenTicketPrintMode = KitchenTicketPrintMode,
+            ThermalPaperWidthMm = ThermalPaperWidthMm,
+            KitchenTicketFontSize = KitchenTicketFontSize,
+            SeparateVitrinaCafeSales = SeparateVitrinaCafeSales,
+            RequirePriorDayCloseBeforeNewShift = RequirePriorDayCloseBeforeNewShift,
+            TiqueterasEnabled = TiqueterasEnabled,
+            RappiPaymentsEnabled = RappiPaymentsEnabled,
+            BarcodesEnabled = BarcodesEnabled,
+            CounterServiceEnabled = CounterServiceEnabled,
+            CounterUsesPager = CounterUsesPager,
+            CashierNameOnShiftEnabled = CashierNameOnShiftEnabled,
+        };
 }
 
 public sealed class UpdateTenantSettingsDto

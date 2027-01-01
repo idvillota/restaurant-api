@@ -53,6 +53,48 @@ public sealed class DailyClosureService : IDailyClosureService
         var currentDay = await _operationalDay.ResolveAsync(cancellationToken);
         var nextBusinessDate = businessDate.AddDays(1);
 
+        if (_db.Database.IsRelational())
+        {
+            var strategy = _db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await CloseDailyCoreAsync(
+                    tenantId, userId, businessDate, currentDay.BusinessDate, nextBusinessDate, dto, cancellationToken);
+            });
+        }
+        else
+        {
+            await CloseDailyCoreAsync(
+                tenantId, userId, businessDate, currentDay.BusinessDate, nextBusinessDate, dto, cancellationToken);
+        }
+
+        try
+        {
+            await _planillaPdf.GenerateDailyPlanillaAsync(businessDate, cancellationToken);
+        }
+        catch
+        {
+            // Day is already closed; PDF can be generated on download.
+        }
+
+        var report = await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
+        report.NextOperationalBusinessDate = businessDate >= currentDay.BusinessDate
+            ? nextBusinessDate
+            : currentDay.BusinessDate;
+        return report;
+    }
+
+    private async Task CloseDailyCoreAsync(
+        Guid tenantId,
+        Guid userId,
+        DateOnly businessDate,
+        DateOnly currentOperationalDate,
+        DateOnly nextBusinessDate,
+        CloseDailyClosureDto dto,
+        CancellationToken cancellationToken)
+    {
+        _db.ChangeTracker.Clear();
+
         IDbContextTransaction? transaction = null;
         if (_db.Database.IsRelational())
         {
@@ -65,8 +107,17 @@ public sealed class DailyClosureService : IDailyClosureService
 
         try
         {
+            var existing = await _db.DailyClosures
+                .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.BusinessDate == businessDate, cancellationToken);
+            if (existing?.Status == DailyClosureStatus.Closed)
+            {
+                if (transaction is not null)
+                    await transaction.CommitAsync(cancellationToken);
+                return;
+            }
+
             var readiness = await DailyCloseReadiness.EvaluateAsync(
-                _db, tenantId, businessDate, currentDay.BusinessDate, cancellationToken);
+                _db, tenantId, businessDate, currentOperationalDate, cancellationToken);
             if (!readiness.CanClose)
                 throw new InvalidOperationException(DailyCloseReadiness.FirstBlockerOrDefault(readiness));
 
@@ -75,12 +126,7 @@ public sealed class DailyClosureService : IDailyClosureService
                 throw new InvalidOperationException(
                     "Confirme la diferencia de caja del día antes de cerrar.");
 
-            var closure = await _db.DailyClosures
-                .FirstOrDefaultAsync(c => c.TenantId == tenantId && c.BusinessDate == businessDate, cancellationToken);
-
-            if (closure?.Status == DailyClosureStatus.Closed)
-                throw new InvalidOperationException("Este día operativo ya está cerrado.");
-
+            var closure = existing;
             if (closure is null)
             {
                 closure = new DailyClosure
@@ -100,32 +146,23 @@ public sealed class DailyClosureService : IDailyClosureService
             closure.PlanillaOverShort = preview.TotalCashOverShort;
 
             var settings = await GetOrCreateTenantSettingsAsync(tenantId, cancellationToken);
-            if (businessDate >= currentDay.BusinessDate)
+            if (businessDate >= currentOperationalDate)
                 settings.ActiveOperationalBusinessDate = nextBusinessDate;
             await _db.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            if (transaction is not null)
+                await transaction.RollbackAsync(cancellationToken);
+            throw;
         }
         finally
         {
             if (transaction is not null)
                 await transaction.DisposeAsync();
         }
-
-        try
-        {
-            await _planillaPdf.GenerateDailyPlanillaAsync(businessDate, cancellationToken);
-        }
-        catch
-        {
-            // Day is already closed; PDF can be generated on download.
-        }
-
-        var report = await BuildDailyReportAsync(tenantId, businessDate, cancellationToken);
-        report.NextOperationalBusinessDate = businessDate >= currentDay.BusinessDate
-            ? nextBusinessDate
-            : currentDay.BusinessDate;
-        return report;
     }
 
     private async Task<TenantSettings> GetOrCreateTenantSettingsAsync(
